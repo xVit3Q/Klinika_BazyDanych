@@ -1,0 +1,67 @@
+{% extends "base.html" %}
+
+{% block title %}Start — System Rezerwacji Wizyt{% endblock %}
+
+{% block content %}
+<section class="card">
+    <h1>Szkielet systemu rezerwacji wizyt w prywatnej klinice</h1>
+    <p class="subtitle">
+        Wersja bazowa aplikacji z pełnym odwzorowaniem schematu bazy danych MySQL na podstawie diagramu ERD.
+    </p>
+
+    <div class="status-grid">
+        <div class="status-box">
+            <h3>Konfiguracja połączenia</h3>
+            <ul>
+                <li><strong>Host MySQL:</strong> {{ diagnostics.db_host }}:{{ diagnostics.db_port }}</li>
+                <li><strong>Baza danych:</strong> {{ diagnostics.db_name }}</li>
+                <li><strong>Użytkownik:</strong> {{ diagnostics.db_user }}</li>
+            </ul>
+        </div>
+
+        <div class="status-box">
+            <h3>Status połączenia z MySQL</h3>
+            {% if diagnostics.db_status.connected %}
+                <p class="badge badge-success">POŁĄCZONO Z BAZĄ DANYCH</p>
+                <p><strong>Wersja serwera MySQL:</strong> {{ diagnostics.db_status.mysql_version }}</p>
+                {% if diagnostics.db_status.all_tables_ready %}
+                    <p class="text-success">Wszystkie 8 tabel z diagramu ERD zostało poprawnie utworzonych.</p>
+                {% else %}
+                    <p class="text-warning">Połączono z bazą, ale brakuje części tabel. Uruchom: <code>flask init-db</code></p>
+                {% endif %}
+            {% else %}
+                <p class="badge badge-danger">BŁĄD POŁĄCZENIA Z BAZĄ</p>
+                <p class="error-detail">{{ diagnostics.db_status.error }}</p>
+            {% endif %}
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Weryfikacja tabel z diagramu ERD (8 encji)</h2>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Nazwa tabeli w MySQL</th>
+                <th>Status w bazie</th>
+                <th>Liczba rekordów</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for table in diagnostics.db_status.tables %}
+                <tr>
+                    <td><code>{{ table.name }}</code></td>
+                    <td>
+                        {% if table.exists %}
+                            <span class="badge badge-success">Utworzona</span>
+                        {% else %}
+                            <span class="badge badge-danger">Brak tabeli</span>
+                        {% endif %}
+                    </td>
+                    <td>{{ table.row_count if table.row_count is not none else "-" }}</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endblock %}

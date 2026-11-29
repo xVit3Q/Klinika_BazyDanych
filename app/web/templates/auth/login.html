@@ -1,0 +1,34 @@
+{% extends "base.html" %}
+
+{% block title %}Logowanie — System Rezerwacji Wizyt{% endblock %}
+
+{% block content %}
+<section class="card form-card">
+    <h1>Logowanie do systemu</h1>
+    <p class="subtitle">Szkielet modułu uwierzytelniania (powiązany z encją <code>users</code>).</p>
+
+    <form method="POST" novalidate>
+        {{ form.hidden_tag() }}
+
+        <div class="form-group">
+            {{ form.email.label }}
+            {{ form.email(class="form-control", placeholder="jan.kowalski@klinika.pl") }}
+            {% for error in form.email.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.password.label }}
+            {{ form.password(class="form-control", placeholder="••••••••") }}
+            {% for error in form.password.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.submit(class="btn-primary") }}
+        </div>
+    </form>
+</section>
+{% endblock %}

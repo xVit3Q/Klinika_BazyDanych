@@ -1,0 +1,40 @@
+<!DOCTYPE html>
+<html lang="pl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>{% block title %}System Rezerwacji Wizyt — Prywatna Klinika{% endblock %}</title>
+    <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+</head>
+<body>
+    <header class="navbar">
+        <div class="container navbar-content">
+            <a href="{{ url_for('main.index') }}" class="brand">KlinikaMed — System Rezerwacji</a>
+            <nav class="nav-links">
+                <a href="{{ url_for('main.index') }}">Status systemu</a>
+                <a href="{{ url_for('main.health_check') }}" target="_blank">Diagnostyka JSON</a>
+                {% if current_user.is_authenticated %}
+                    <span class="user-badge">{{ current_user.full_name }} ({{ current_user.roles | join(', ') }})</span>
+                    <a href="{{ url_for('auth.logout') }}">Wyloguj</a>
+                {% else %}
+                    <a href="{{ url_for('auth.login') }}">Logowanie</a>
+                {% endif %}
+            </nav>
+        </div>
+    </header>
+
+    <main class="container">
+        {% with messages = get_flashed_messages(with_categories=true) %}
+            {% if messages %}
+                <div class="alerts">
+                    {% for category, message in messages %}
+                        <div class="alert alert-{{ category }}">{{ message }}</div>
+                    {% endfor %}
+                </div>
+            {% endif %}
+        {% endwith %}
+
+        {% block content %}{% endblock %}
+    </main>
+</body>
+</html>
