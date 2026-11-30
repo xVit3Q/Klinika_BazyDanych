@@ -7,6 +7,9 @@ from app.database import db, init_database
 from app.web import login_manager
 from app.web.routes.main_routes import main_bp
 from app.web.routes.auth_routes import auth_bp
+from app.web.routes.admin_routes import admin_bp
+from app.web.routes.patient_routes import patient_bp
+from app.web.services.auth_service import ensure_admin_account
 
 
 def create_app(config_class: type[Config] = Config) -> Flask:
@@ -18,28 +21,32 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     )
     app.config.from_object(config_class)
 
-    # Inicjalizacja rozszerzeń (baza danych oraz sesje logowania)
+    # Inicjalizacja rozszerzeń
     db.init_app(app)
     login_manager.init_app(app)
 
     # Rejestracja modułów widoków (Blueprints)
     app.register_blueprint(main_bp)
     app.register_blueprint(auth_bp)
+    app.register_blueprint(admin_bp)
+    app.register_blueprint(patient_bp)
 
-    # Rejestracja komendy CLI: flask init-db
+    # Komenda CLI: flask init-db
     @app.cli.command("init-db")
     def init_db_command() -> None:
-        """Tworzy wszystkie tabele w bazie danych MySQL na podstawie modeli ERD."""
+        """Tworzy wszystkie tabele w bazie MySQL oraz konto administratora."""
         init_database()
-        click.echo("Sukces: Wszystkie tabele z diagramu ERD zostały utworzone w bazie MySQL.")
+        ensure_admin_account()
+        click.echo("Sukces: Tabele ERD oraz konto administratora zostały przygotowane.")
 
-    # Automatyczna próba utworzenia tabel przy starcie aplikacji
+    # Automatyczna inicjalizacja tabel i konta administratora przy starcie
     with app.app_context():
         try:
             init_database()
+            ensure_admin_account()
         except SQLAlchemyError as exc:
             app.logger.warning(
-                "Nie udało się automatycznie zainicjalizować tabel przy starcie "
+                "Nie udało się automatycznie zainicjalizować bazy przy starcie "
                 "(sprawdź połączenie z MySQL i plik .env): %s",
                 exc,
             )

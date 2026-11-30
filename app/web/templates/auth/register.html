@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Rejestracja pacjenta — System Rezerwacji Wizyt{% endblock %}
+
+{% block content %}
+<section class="card form-card">
+    <h1>Rejestracja pacjenta</h1>
+    <p class="subtitle">Utwórz konto pacjenta, aby uzyskać dostęp do panelu rezerwacji.</p>
+
+    <form method="POST" novalidate>
+        {{ form.hidden_tag() }}
+
+        <div class="form-group">
+            {{ form.email.label }}
+            {{ form.email(class="form-control", placeholder="jan.kowalski@klinika.pl") }}
+            {% for error in form.email.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.first_name.label }}
+            {{ form.first_name(class="form-control", placeholder="Jan") }}
+            {% for error in form.first_name.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.last_name.label }}
+            {{ form.last_name(class="form-control", placeholder="Kowalski") }}
+            {% for error in form.last_name.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.password.label }}
+            {{ form.password(class="form-control", placeholder="Minimum 4 znaki") }}
+            {% for error in form.password.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.submit(class="btn-primary") }}
+        </div>
+    </form>
+
+    <hr class="divider">
+
+    <a href="{{ url_for('auth.login') }}" class="btn-secondary btn-link">Masz już konto? Zaloguj się</a>
+</section>
+{% endblock %}

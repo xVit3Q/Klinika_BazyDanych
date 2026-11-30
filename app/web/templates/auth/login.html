@@ -5,14 +5,14 @@
 {% block content %}
 <section class="card form-card">
     <h1>Logowanie do systemu</h1>
-    <p class="subtitle">Szkielet modułu uwierzytelniania (powiązany z encją <code>users</code>).</p>
+    <p class="subtitle">Wpisz dane administratora lub adres e-mail i hasło pacjenta.</p>
 
     <form method="POST" novalidate>
         {{ form.hidden_tag() }}
 
         <div class="form-group">
             {{ form.email.label }}
-            {{ form.email(class="form-control", placeholder="jan.kowalski@klinika.pl") }}
+            {{ form.email(class="form-control", placeholder="admin lub jan@klinika.pl") }}
             {% for error in form.email.errors %}
                 <span class="field-error">{{ error }}</span>
             {% endfor %}
@@ -30,5 +30,10 @@
             {{ form.submit(class="btn-primary") }}
         </div>
     </form>
+
+    <hr class="divider">
+
+    <p class="subtitle" style="margin-bottom: 0.75rem;">Nie masz jeszcze konta pacjenta?</p>
+    <a href="{{ url_for('auth.register') }}" class="btn-secondary btn-link">Zarejestruj się</a>
 </section>
 {% endblock %}

@@ -1,4 +1,5 @@
 from datetime import datetime, timezone
+from flask import current_app
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
 
@@ -11,7 +12,7 @@ def utc_now() -> datetime:
 
 
 class User(UserMixin, db.Model):
-    """Encja użytkowników systemu (konta logowania pacjentów, terapeutów i personelu)."""
+    """Encja użytkowników systemu (konta logowania administratora, pacjentów i terapeutów)."""
 
     __tablename__ = "users"
 
@@ -53,6 +54,11 @@ class User(UserMixin, db.Model):
         return f"{self.first_name} {self.last_name}"
 
     @property
+    def is_admin(self) -> bool:
+        admin_login = current_app.config.get("ADMIN_LOGIN", "admin").strip().lower()
+        return self.email.strip().lower() == admin_login
+
+    @property
     def is_patient(self) -> bool:
         return self.patient is not None and self.patient.is_active
 
@@ -62,6 +68,8 @@ class User(UserMixin, db.Model):
 
     @property
     def roles(self) -> list[str]:
+        if self.is_admin:
+            return ["admin"]
         assigned_roles = []
         if self.is_patient:
             assigned_roles.append("patient")
@@ -93,7 +101,6 @@ class Patient(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     user = db.relationship("User", back_populates="patient")
     reservations = db.relationship(
         "Reservation",
@@ -122,7 +129,6 @@ class Therapist(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     user = db.relationship("User", back_populates="therapist")
     schedules = db.relationship(
         "Schedule",
@@ -151,7 +157,6 @@ class Specialization(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     therapist_specializations = db.relationship(
         "TherapistSpecialization",
         back_populates="specialization",
@@ -191,7 +196,6 @@ class TherapistSpecialization(db.Model):
         ),
     )
 
-    # Relacje
     therapist = db.relationship("Therapist", back_populates="therapist_specializations")
     specialization = db.relationship(
         "Specialization",
@@ -227,7 +231,6 @@ class Schedule(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     therapist = db.relationship("Therapist", back_populates="schedules")
     reservations = db.relationship(
         "Reservation",
@@ -275,7 +278,6 @@ class Reservation(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     patient = db.relationship("Patient", back_populates="reservations")
     schedule = db.relationship("Schedule", back_populates="reservations")
     therapist_specialization = db.relationship(
@@ -313,7 +315,6 @@ class Payment(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje
     reservation = db.relationship("Reservation", back_populates="payments")
 
     def __repr__(self) -> str:

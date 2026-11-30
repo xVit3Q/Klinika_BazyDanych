@@ -4,13 +4,12 @@ from wtforms.validators import DataRequired, Email, Length
 
 
 class LoginForm(FlaskForm):
-    """Formularz logowania użytkownika do systemu kliniki."""
+    """Formularz logowania — przyjmuje login 'admin' lub adres e-mail pacjenta."""
 
     email = StringField(
-        "Adres e-mail",
+        "Login lub adres e-mail",
         validators=[
-            DataRequired(message="Podaj adres e-mail."),
-            Email(message="Wprowadź poprawny adres e-mail."),
+            DataRequired(message="Podaj login lub adres e-mail."),
             Length(max=255),
         ],
     )
@@ -21,3 +20,38 @@ class LoginForm(FlaskForm):
         ],
     )
     submit = SubmitField("Zaloguj się")
+
+
+class PatientRegisterForm(FlaskForm):
+    """Formularz rejestracji nowego konta pacjenta."""
+
+    email = StringField(
+        "Adres e-mail",
+        validators=[
+            DataRequired(message="Podaj adres e-mail."),
+            Email(message="Wprowadź poprawny adres e-mail."),
+            Length(max=255),
+        ],
+    )
+    first_name = StringField(
+        "Imię",
+        validators=[
+            DataRequired(message="Podaj imię."),
+            Length(max=100),
+        ],
+    )
+    last_name = StringField(
+        "Nazwisko",
+        validators=[
+            DataRequired(message="Podaj nazwisko."),
+            Length(max=100),
+        ],
+    )
+    password = PasswordField(
+        "Hasło",
+        validators=[
+            DataRequired(message="Podaj hasło."),
+            Length(min=4, message="Hasło musi mieć co najmniej 4 znaki."),
+        ],
+    )
+    submit = SubmitField("Zarejestruj się")

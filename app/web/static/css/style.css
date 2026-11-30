@@ -216,6 +216,40 @@ h1, h2, h3 {
     background-color: var(--primary-hover);
 }
 
+.btn-secondary {
+    width: 100%;
+    background-color: #ffffff;
+    color: var(--primary);
+    border: 1px solid var(--primary);
+    padding: 0.6rem 1rem;
+    border-radius: 5px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+}
+
+.btn-secondary:hover {
+    background-color: #eef4fa;
+}
+
+.btn-link {
+    display: block;
+    text-align: center;
+    text-decoration: none;
+}
+
+.button-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}
+
+.divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 1.25rem 0;
+}
+
 .field-error {
     color: var(--danger-text);
     font-size: 0.85rem;

@@ -11,13 +11,18 @@
         <div class="container navbar-content">
             <a href="{{ url_for('main.index') }}" class="brand">KlinikaMed — System Rezerwacji</a>
             <nav class="nav-links">
-                <a href="{{ url_for('main.index') }}">Status systemu</a>
-                <a href="{{ url_for('main.health_check') }}" target="_blank">Diagnostyka JSON</a>
                 {% if current_user.is_authenticated %}
+                    {% if current_user.is_admin %}
+                        <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
+                        <a href="{{ url_for('admin.health_check') }}" target="_blank">Diagnostyka JSON</a>
+                    {% elif current_user.is_patient %}
+                        <a href="{{ url_for('patient.dashboard') }}">Panel pacjenta</a>
+                    {% endif %}
                     <span class="user-badge">{{ current_user.full_name }} ({{ current_user.roles | join(', ') }})</span>
                     <a href="{{ url_for('auth.logout') }}">Wyloguj</a>
                 {% else %}
                     <a href="{{ url_for('auth.login') }}">Logowanie</a>
+                    <a href="{{ url_for('auth.register') }}">Zarejestruj się</a>
                 {% endif %}
             </nav>
         </div>

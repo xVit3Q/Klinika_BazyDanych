@@ -1,18 +1,29 @@
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, redirect, render_template, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy.exc import SQLAlchemyError
 
+from app.database.models import User
 from app.database.repositories import UserRepository
-from app.web.forms.auth_forms import LoginForm
+from app.web.forms.auth_forms import LoginForm, PatientRegisterForm
+from app.web.services.auth_service import register_patient
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
 
+def _redirect_for_user(user: User):
+    """Kieruje zalogowanego użytkownika do właściwego panelu na podstawie jego roli."""
+    if user.is_admin:
+        return redirect(url_for("admin.dashboard"))
+    if user.is_patient:
+        return redirect(url_for("patient.dashboard"))
+    return redirect(url_for("main.index"))
+
+
 @auth_bp.route("/login", methods=["GET", "POST"])
 def login():
-    """Szkielet widoku logowania oparty o model User oraz Flask-Login."""
+    """Obsługa logowania administratora oraz pacjentów."""
     if current_user.is_authenticated:
-        return redirect(url_for("main.index"))
+        return _redirect_for_user(current_user)
 
     form = LoginForm()
     if form.validate_on_submit():
@@ -22,21 +33,46 @@ def login():
 
             if user and user.is_active and user.check_password(form.password.data):
                 login_user(user)
-                flash(f"Witaj, {user.full_name}!", "success")
-                next_page = request.args.get("next")
-                return redirect(next_page or url_for("main.index"))
+                flash(f"Zalogowano jako: {user.full_name}", "success")
+                return _redirect_for_user(user)
 
-            flash("Nieprawidłowy adres e-mail, hasło lub konto jest nieaktywne.", "danger")
+            flash("Nieprawidłowy login/e-mail lub hasło.", "danger")
         except SQLAlchemyError:
-            flash("Błąd połączenia z bazą danych podczas próby logowania.", "danger")
+            flash("Błąd połączenia z bazą danych podczas logowania.", "danger")
 
     return render_template("auth/login.html", form=form)
+
+
+@auth_bp.route("/register", methods=["GET", "POST"])
+def register():
+    """Rejestracja nowego pacjenta (tworzy rekord w users oraz patients)."""
+    if current_user.is_authenticated:
+        return _redirect_for_user(current_user)
+
+    form = PatientRegisterForm()
+    if form.validate_on_submit():
+        try:
+            success, message = register_patient(
+                email=form.email.data,
+                first_name=form.first_name.data,
+                last_name=form.last_name.data,
+                password=form.password.data,
+            )
+            if success:
+                flash(message, "success")
+                return redirect(url_for("auth.login"))
+
+            flash(message, "danger")
+        except SQLAlchemyError:
+            flash("Błąd bazy danych podczas rejestracji konta.", "danger")
+
+    return render_template("auth/register.html", form=form)
 
 
 @auth_bp.route("/logout")
 @login_required
 def logout():
-    """Wylogowuje bieżącego użytkownika i zamyka sesję."""
+    """Wylogowuje użytkownika i wraca na stronę logowania."""
     logout_user()
     flash("Wylogowano z systemu.", "info")
-    return redirect(url_for("main.index"))
+    return redirect(url_for("auth.login"))
