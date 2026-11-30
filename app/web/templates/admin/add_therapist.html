@@ -1,0 +1,54 @@
+{% extends "base.html" %}
+
+{% block title %}Dodaj terapeutę — Panel administratora{% endblock %}
+
+{% block content %}
+<section class="card form-card">
+    <h1>Dodaj terapeutę</h1>
+    <p class="subtitle">Wpisz dane terapeuty oraz zaznacz jego specjalizacje z listy.</p>
+
+    <form method="POST" novalidate>
+        {{ form.hidden_tag() }}
+
+        <div class="form-group">
+            {{ form.first_name.label }}
+            {{ form.first_name(class="form-control", placeholder="np. Anna") }}
+            {% for error in form.first_name.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.last_name.label }}
+            {{ form.last_name(class="form-control", placeholder="np. Nowak") }}
+            {% for error in form.last_name.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.specializations.label }}
+            {% if form.specializations.choices %}
+                <div class="checkbox-box">
+                    {{ form.specializations(class="checkbox-list") }}
+                </div>
+            {% else %}
+                <p class="text-muted">Brak zdefiniowanych specjalizacji w bazie danych.</p>
+            {% endif %}
+            {% for error in form.specializations.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.submit(class="btn-primary") }}
+        </div>
+    </form>
+
+    <hr class="divider">
+
+    <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary btn-link">
+        Zamknij i wróć do zarządzania pracownikami
+    </a>
+</section>
+{% endblock %}

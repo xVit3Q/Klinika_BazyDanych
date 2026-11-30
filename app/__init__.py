@@ -10,6 +10,7 @@ from app.web.routes.auth_routes import auth_bp
 from app.web.routes.admin_routes import admin_bp
 from app.web.routes.patient_routes import patient_bp
 from app.web.services.auth_service import ensure_admin_account
+from app.web.services.staff_service import ensure_initial_specializations
 
 
 def create_app(config_class: type[Config] = Config) -> Flask:
@@ -34,16 +35,18 @@ def create_app(config_class: type[Config] = Config) -> Flask:
     # Komenda CLI: flask init-db
     @app.cli.command("init-db")
     def init_db_command() -> None:
-        """Tworzy wszystkie tabele w bazie MySQL oraz konto administratora."""
+        """Tworzy wszystkie tabele w bazie MySQL, konto admina oraz bazowe specjalizacje."""
         init_database()
         ensure_admin_account()
-        click.echo("Sukces: Tabele ERD oraz konto administratora zostały przygotowane.")
+        ensure_initial_specializations()
+        click.echo("Sukces: Tabele ERD, konto administratora i specjalizacje zostały przygotowane.")
 
-    # Automatyczna inicjalizacja tabel i konta administratora przy starcie
+    # Automatyczna inicjalizacja tabel i danych startowych przy starcie
     with app.app_context():
         try:
             init_database()
             ensure_admin_account()
+            ensure_initial_specializations()
         except SQLAlchemyError as exc:
             app.logger.warning(
                 "Nie udało się automatycznie zainicjalizować bazy przy starcie "

@@ -14,6 +14,8 @@
                 {% if current_user.is_authenticated %}
                     {% if current_user.is_admin %}
                         <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
+                        <a href="{{ url_for('admin.manage_staff') }}">Zarządzaj pracownikami</a>
+                        <a href="{{ url_for('patient.dashboard') }}">Podgląd panelu pacjenta</a>
                         <a href="{{ url_for('admin.health_check') }}" target="_blank">Diagnostyka JSON</a>
                     {% elif current_user.is_patient %}
                         <a href="{{ url_for('patient.dashboard') }}">Panel pacjenta</a>

@@ -1,0 +1,73 @@
+{% extends "base.html" %}
+
+{% block title %}Zarządzaj pracownikami — Panel administratora{% endblock %}
+
+{% block content %}
+<section class="card">
+    <div class="section-header">
+        <div>
+            <h1>Zarządzaj pracownikami</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Dodawaj terapeutów do zespołu oraz zarządzaj ich aktywnością w systemie.
+            </p>
+        </div>
+        <a href="{{ url_for('admin.add_therapist') }}" class="btn-primary btn-inline">+ Dodaj terapeutę</a>
+    </div>
+</section>
+
+<section class="card">
+    <h2 class="table-title-center">Pracownicy</h2>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Imię i nazwisko terapeuty</th>
+                <th>Specjalizacje</th>
+                <th style="width: 240px;">Akcje</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if therapists %}
+                {% for therapist in therapists %}
+                    <tr>
+                        <td><strong>{{ therapist.user.first_name }} {{ therapist.user.last_name }}</strong></td>
+                        <td>
+                            {% set active_specs = [] %}
+                            {% for link in therapist.therapist_specializations %}
+                                {% if link.is_active and link.specialization and link.specialization.is_active %}
+                                    {% set _ = active_specs.append(link.specialization.name) %}
+                                {% endif %}
+                            {% endfor %}
+
+                            {% if active_specs %}
+                                {{ active_specs | join(', ') }}
+                            {% else %}
+                                <span class="text-muted">Brak przypisanych specjalizacji</span>
+                            {% endif %}
+                        </td>
+                        <td>
+                            <div class="action-buttons">
+                                <button type="button" class="btn-muted btn-sm" title="Funkcja grafiku zostanie dodana w kolejnym etapie">
+                                    Zobacz grafik
+                                </button>
+
+                                <form method="POST"
+                                      action="{{ url_for('admin.deactivate_therapist_route', therapist_id=therapist.therapist_id) }}"
+                                      onsubmit="return confirm('Czy na pewno chcesz usunąć terapeutę {{ therapist.user.first_name }} {{ therapist.user.last_name }} z aktywnej listy? Jego rekord pozostanie w bazie danych jako nieaktywny.');">
+                                    <button type="submit" class="btn-danger btn-sm">Usuń</button>
+                                </form>
+                            </div>
+                        </td>
+                    </tr>
+                {% endfor %}
+            {% else %}
+                <tr>
+                    <td colspan="3" class="table-empty-cell">
+                        Brak aktywnych terapeutów. Kliknij przycisk „+ Dodaj terapeutę”, aby dodać pierwszego pracownika.
+                    </td>
+                </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</section>
+{% endblock %}
