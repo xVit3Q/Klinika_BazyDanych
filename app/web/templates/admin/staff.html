@@ -1,20 +1,27 @@
+{# Dziedziczymy główny szablon bazowy aplikacji #}
 {% extends "base.html" %}
 
 {% block title %}Zarządzaj pracownikami — Panel administratora{% endblock %}
 
 {% block content %}
+{# ============================================================================
+   SEKCJA 1: NAGŁÓWEK ZAKŁADKI ORAZ PRZYCISK DODAWANIA TERAPEUTY
+   ============================================================================ #}
 <section class="card">
     <div class="section-header">
         <div>
             <h1>Zarządzaj pracownikami</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Dodawaj terapeutów do zespołu oraz zarządzaj ich aktywnością w systemie.
+                Kliknij wybranego terapeutę, aby zobaczyć jego nadchodzące wizyty i grafik pracy.
             </p>
         </div>
         <a href="{{ url_for('admin.add_therapist') }}" class="btn-primary btn-inline">+ Dodaj terapeutę</a>
     </div>
 </section>
 
+{# ============================================================================
+   SEKCJA 2: POZIOMA TABELA AKTYWNYCH PRACOWNIKÓW
+   ============================================================================ #}
 <section class="card">
     <h2 class="table-title-center">Pracownicy</h2>
 
@@ -28,10 +35,18 @@
         </thead>
         <tbody>
             {% if therapists %}
+                {# Wyświetlamy wyłącznie terapeutów ze statusem is_active = True #}
                 {% for therapist in therapists %}
                     <tr>
-                        <td><strong>{{ therapist.user.first_name }} {{ therapist.user.last_name }}</strong></td>
                         <td>
+                            {# Kliknięcie w imię i nazwisko przenosi do szczegółów terapeuty (domyślnie zakładka wizyt) #}
+                            <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id) }}"
+                               class="therapist-link">
+                                {{ therapist.user.first_name }} {{ therapist.user.last_name }}
+                            </a>
+                        </td>
+                        <td>
+                            {# Filtrujemy przypisane specjalizacje, aby pokazać tylko aktywne #}
                             {% set active_specs = [] %}
                             {% for link in therapist.therapist_specializations %}
                                 {% if link.is_active and link.specialization and link.specialization.is_active %}
@@ -47,13 +62,18 @@
                         </td>
                         <td>
                             <div class="action-buttons">
-                                <button type="button" class="btn-muted btn-sm" title="Funkcja grafiku zostanie dodana w kolejnym etapie">
+                                {# Przycisk przenoszący bezpośrednio do zakładki "Grafik" tego terapeuty #}
+                                <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule') }}"
+                                   class="btn-primary btn-sm"
+                                   style="width: auto; text-decoration: none;">
                                     Zobacz grafik
-                                </button>
+                                </a>
 
+                                {# Formularz dezaktywacji (soft delete: ustawia is_active = False bez kasowania z MySQL) #}
                                 <form method="POST"
                                       action="{{ url_for('admin.deactivate_therapist_route', therapist_id=therapist.therapist_id) }}"
-                                      onsubmit="return confirm('Czy na pewno chcesz usunąć terapeutę {{ therapist.user.first_name }} {{ therapist.user.last_name }} z aktywnej listy? Jego rekord pozostanie w bazie danych jako nieaktywny.');">
+                                      data-confirm="Czy na pewno chcesz usunąć terapeutę {{ therapist.user.first_name }} {{ therapist.user.last_name }} z aktywnej listy? Jego rekord pozostanie w bazie danych jako nieaktywny."
+                                      onsubmit="return confirm(this.dataset.confirm);">
                                     <button type="submit" class="btn-danger btn-sm">Usuń</button>
                                 </form>
                             </div>
@@ -61,6 +81,7 @@
                     </tr>
                 {% endfor %}
             {% else %}
+                {# Komunikat wyświetlany, gdy tabela aktywnych terapeutów jest pusta #}
                 <tr>
                     <td colspan="3" class="table-empty-cell">
                         Brak aktywnych terapeutów. Kliknij przycisk „+ Dodaj terapeutę”, aby dodać pierwszego pracownika.

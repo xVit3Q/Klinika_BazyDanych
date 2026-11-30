@@ -1,0 +1,215 @@
+{% extends "base.html" %}
+
+{% block title %}Zarządzaj grafikiem — {{ therapist.user.full_name }}{% endblock %}
+
+{% block content %}
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Zarządzaj grafikiem — {{ therapist.user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Kliknij dowolne dni w kalendarzu, aby je zaznaczyć, a następnie wybierz wspólne godziny pracy (domyślnie {{ '%02d:00' % schedule_rules.default_shift_start_hour }}–{{ '%02d:00' % schedule_rules.default_shift_end_hour }}).
+            </p>
+        </div>
+        <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule', year=calendar_data.year, month=calendar_data.month) }}"
+           class="btn-secondary btn-inline">
+            &larr; Wróć do grafiku
+        </a>
+    </div>
+
+    <!-- Nawigacja miesiąca bezpośrednio nad kalendarzem -->
+    <div class="calendar-nav-bar">
+        {% if calendar_data.can_go_prev %}
+            <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                &larr; Poprzedni miesiąc
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
+        {% endif %}
+
+        <div class="calendar-month-title">
+            {{ calendar_data.month_name }} {{ calendar_data.year }}
+        </div>
+
+        {% if calendar_data.can_go_next %}
+            <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
+    </div>
+
+    <!-- Interaktywny kalendarz wielokrotnego wyboru dni -->
+    <div class="calendar-grid" id="schedulePickerGrid">
+        <div class="calendar-weekday">Pon</div>
+        <div class="calendar-weekday">Wt</div>
+        <div class="calendar-weekday">Śr</div>
+        <div class="calendar-weekday">Czw</div>
+        <div class="calendar-weekday">Pt</div>
+        <div class="calendar-weekday">Sob</div>
+        <div class="calendar-weekday">Nd</div>
+
+        {% for week in calendar_data.weeks %}
+            {% for day in week %}
+                {% if day is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% else %}
+                    <button type="button"
+                            class="calendar-cell picker-day-btn {% if day.has_schedule %}picker-has-schedule{% endif %}"
+                            data-date="{{ day.iso }}"
+                            data-weekday="{{ day.weekday_index }}">
+                        <div class="picker-cell-top">
+                            <span class="cal-day-num">{{ day.day_number }}</span>
+                            <span class="picker-check">✓</span>
+                        </div>
+                        {% if day.has_schedule %}
+                            <div class="picker-existing-badge">Pracuje: {{ day.shifts | join(', ') }}</div>
+                        {% else %}
+                            <div class="cal-day-label" style="color: var(--muted);">Wolne</div>
+                        {% endif %}
+                    </button>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+    </div>
+
+    <!-- Legenda pod kalendarzem -->
+    <div class="calendar-legend-bottom">
+        <span class="legend-item"><span class="legend-dot dot-green"></span> Dzień już zapisany w grafiku</span>
+        <span class="legend-item"><span class="legend-dot dot-selected"></span> Dzień zaznaczony do zapisu</span>
+        <span class="legend-item"><span class="legend-dot dot-none"></span> Dzień wolny</span>
+    </div>
+
+    <!-- Formularz godzin dla zaznaczonych dni -->
+    <form method="POST" class="picker-controls-box" novalidate>
+        {{ form.hidden_tag() }}
+
+        <div class="picker-selection-bar">
+            <div>
+                <strong>Zaznaczone dni (<span id="selectedCount">0</span>):</strong>
+                <span id="selectedListText" class="text-muted">Kliknij dni w kalendarzu powyżej</span>
+            </div>
+            <div class="action-buttons">
+                <button type="button" id="selectWeekdaysBtn" class="btn-secondary btn-sm">Zaznacz Pn–Pt</button>
+                <button type="button" id="clearSelectionBtn" class="btn-secondary btn-sm">Wyczyść zaznaczenie</button>
+            </div>
+        </div>
+
+        {% for error in form.selected_dates.errors %}
+            <span class="field-error" style="margin-bottom: 0.75rem;">{{ error }}</span>
+        {% endfor %}
+
+        <div class="two-cols">
+            <div class="form-group">
+                {{ form.start_hour.label }}
+                {{ form.start_hour(class="form-control") }}
+            </div>
+            <div class="form-group">
+                {{ form.end_hour.label }}
+                {{ form.end_hour(class="form-control") }}
+            </div>
+        </div>
+
+        {{ form.submit(class="btn-primary") }}
+    </form>
+</section>
+
+<section class="card">
+    <h3>Aktualne czasy trwania wizyt (z pliku <code>app/clinic_settings.py</code>)</h3>
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Specjalizacja</th>
+                <th>Czas wizyty</th>
+                <th>Cena</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in specializations_table %}
+                <tr>
+                    <td>{{ item.name }}</td>
+                    <td>{{ item.duration_minutes }} min</td>
+                    <td>{{ item.price }} PLN</td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const hiddenInput = document.getElementById("selected_dates");
+    const countSpan = document.getElementById("selectedCount");
+    const listTextSpan = document.getElementById("selectedListText");
+    const dayButtons = Array.from(document.querySelectorAll(".picker-day-btn"));
+    const selectWeekdaysBtn = document.getElementById("selectWeekdaysBtn");
+    const clearSelectionBtn = document.getElementById("clearSelectionBtn");
+
+    const selectedDates = new Set(
+        (hiddenInput.value || "")
+            .split(",")
+            .map(s => s.trim())
+            .filter(Boolean)
+    );
+
+    function syncUI() {
+        const sorted = Array.from(selectedDates).sort();
+        hiddenInput.value = sorted.join(",");
+        countSpan.textContent = sorted.length;
+
+        if (sorted.length === 0) {
+            listTextSpan.textContent = "Kliknij dni w kalendarzu powyżej";
+            listTextSpan.classList.add("text-muted");
+        } else {
+            const formatted = sorted.map(iso => {
+                const parts = iso.split("-");
+                return parts[2] + "." + parts[1];
+            });
+            listTextSpan.textContent = formatted.join(", ");
+            listTextSpan.classList.remove("text-muted");
+        }
+
+        dayButtons.forEach(btn => {
+            const d = btn.dataset.date;
+            if (selectedDates.has(d)) {
+                btn.classList.add("picker-selected");
+            } else {
+                btn.classList.remove("picker-selected");
+            }
+        });
+    }
+
+    dayButtons.forEach(btn => {
+        btn.addEventListener("click", function () {
+            const d = this.dataset.date;
+            if (selectedDates.has(d)) {
+                selectedDates.delete(d);
+            } else {
+                selectedDates.add(d);
+            }
+            syncUI();
+        });
+    });
+
+    selectWeekdaysBtn.addEventListener("click", function () {
+        dayButtons.forEach(btn => {
+            const weekday = parseInt(btn.dataset.weekday, 10);
+            if (weekday >= 0 && weekday <= 4) {
+                selectedDates.add(btn.dataset.date);
+            }
+        });
+        syncUI();
+    });
+
+    clearSelectionBtn.addEventListener("click", function () {
+        selectedDates.clear();
+        syncUI();
+    });
+
+    syncUI();
+});
+</script>
+{% endblock %}

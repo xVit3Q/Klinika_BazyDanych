@@ -1,6 +1,9 @@
+from flask import current_app
 from flask_wtf import FlaskForm
 from wtforms import PasswordField, StringField, SubmitField
-from wtforms.validators import DataRequired, Email, Length
+from wtforms.validators import DataRequired, Email, Length, ValidationError
+
+from app.database.repositories import UserRepository
 
 
 class LoginForm(FlaskForm):
@@ -23,7 +26,7 @@ class LoginForm(FlaskForm):
 
 
 class PatientRegisterForm(FlaskForm):
-    """Formularz rejestracji nowego konta pacjenta."""
+    """Formularz rejestracji nowego konta pacjenta z blokadą duplikatów e-mail."""
 
     email = StringField(
         "Adres e-mail",
@@ -55,3 +58,15 @@ class PatientRegisterForm(FlaskForm):
         ],
     )
     submit = SubmitField("Zarejestruj się")
+
+    def validate_email(self, field: StringField) -> None:
+        """Sprawdza bezpośrednio przy walidacji formularza, czy e-mail nie istnieje już w bazie."""
+        normalized_email = field.data.strip().lower()
+        admin_login = current_app.config.get("ADMIN_LOGIN", "admin").strip().lower()
+
+        if normalized_email == admin_login:
+            raise ValidationError("Ten adres jest zarezerwowany dla administratora systemu.")
+
+        user_repo = UserRepository()
+        if user_repo.get_by_email(normalized_email) is not None:
+            raise ValidationError("Konto z takim adresem e-mail już istnieje. Użyj innego adresu lub zaloguj się.")

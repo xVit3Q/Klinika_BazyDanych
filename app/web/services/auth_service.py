@@ -1,4 +1,6 @@
 from flask import current_app
+from sqlalchemy.exc import IntegrityError
+
 from app.database import db
 from app.database.models import Patient, User
 from app.database.repositories import UserRepository
@@ -50,21 +52,25 @@ def register_patient(
     if user_repo.get_by_email(normalized_email) is not None:
         return False, "Konto o podanym adresie e-mail już istnieje w bazie."
 
-    new_user = User(
-        email=normalized_email,
-        first_name=first_name.strip(),
-        last_name=last_name.strip(),
-        is_active=True,
-    )
-    new_user.set_password(password)
-    db.session.add(new_user)
-    db.session.flush()  # Pobiera nadane user_id przed zatwierdzeniem transakcji
+    try:
+        new_user = User(
+            email=normalized_email,
+            first_name=first_name.strip(),
+            last_name=last_name.strip(),
+            is_active=True,
+        )
+        new_user.set_password(password)
+        db.session.add(new_user)
+        db.session.flush()
 
-    new_patient = Patient(
-        user_id=new_user.user_id,
-        is_active=True,
-    )
-    db.session.add(new_patient)
-    db.session.commit()
+        new_patient = Patient(
+            user_id=new_user.user_id,
+            is_active=True,
+        )
+        db.session.add(new_patient)
+        db.session.commit()
+    except IntegrityError:
+        db.session.rollback()
+        return False, "Konto o podanym adresie e-mail już istnieje w bazie."
 
     return True, "Konto pacjenta zostało utworzone. Możesz się teraz zalogować."
