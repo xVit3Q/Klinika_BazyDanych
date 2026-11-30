@@ -1,9 +1,70 @@
+{# Dziedziczymy główny szablon strony #}
 {% extends "base.html" %}
 
-{% block title %}Panel pacjenta — System Rezerwacji Wizyt{% endblock %}
+{% block title %}Nadchodzące wizyty — Panel pacjenta{% endblock %}
 
 {% block content %}
+{# ============================================================================
+   NAGŁÓWEK PANELU PACJENTA Z PRZEŁĄCZNIKIEM ZAKŁADEK
+   ============================================================================ #}
 <section class="card">
-    <h1>Panel pacjenta</h1>
+    <div class="section-header">
+        <div>
+            <h1>Panel pacjenta</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Zarządzaj swoimi wizytami oraz rezerwuj nowe terminy u specjalistów.
+            </p>
+        </div>
+        <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline">
+            Zapisz na wizytę
+        </a>
+    </div>
+
+    <div class="tabs-bar">
+        <a href="{{ url_for('patient.dashboard') }}" class="tab-link tab-active">
+            Nadchodzące wizyty
+        </a>
+        <a href="{{ url_for('patient.book_select') }}" class="tab-link">
+            Zapisy
+        </a>
+    </div>
+</section>
+
+{# ============================================================================
+   LISTA WSZYSTKICH NADCHODZĄCYCH WIZYT PACJENTA
+   ============================================================================ #}
+<section class="card">
+    <h2 class="table-title-center">Nadchodzące wizyty</h2>
+
+    {% if upcoming_visits %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Dzień</th>
+                    <th>Godzina</th>
+                    <th>Specjalizacja</th>
+                    <th>Z kim</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for visit in upcoming_visits %}
+                    <tr>
+                        <td><strong>{{ visit.day_label }}</strong></td>
+                        <td>{{ visit.time_label }}</td>
+                        <td>{{ visit.specialization_name }}</td>
+                        <td>{{ visit.therapist_name }}</td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        {# Stan pusty: brak zapisanych terminów oraz niebieski przycisk przejścia do zapisów #}
+        <div class="empty-visits-box">
+            <p class="empty-visits-text">Brak zapisanych terminów</p>
+            <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline">
+                Zapisz na wizytę
+            </a>
+        </div>
+    {% endif %}
 </section>
 {% endblock %}

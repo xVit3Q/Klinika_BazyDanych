@@ -1,0 +1,113 @@
+{# Dziedziczymy główny szablon strony #}
+{% extends "base.html" %}
+
+{% block title %}Zapisy na wizytę — Panel pacjenta{% endblock %}
+
+{% block content %}
+{# ============================================================================
+   NAGŁÓWEK PANELU PACJENTA Z ZAKŁADKAMI
+   ============================================================================ #}
+<section class="card">
+    <div class="section-header">
+        <div>
+            <h1>Panel pacjenta — Zapisy</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Wybierz specjalizację, a następnie kliknij terapeutę, aby przejść do kalendarza terminów.
+            </p>
+        </div>
+    </div>
+
+    <div class="tabs-bar">
+        <a href="{{ url_for('patient.dashboard') }}" class="tab-link">
+            Nadchodzące wizyty
+        </a>
+        <a href="{{ url_for('patient.book_select') }}" class="tab-link tab-active">
+            Zapisy
+        </a>
+    </div>
+</section>
+
+{# ============================================================================
+   KROK 1: WYBÓR SPECJALIZACJI
+   ============================================================================ #}
+<section class="card">
+    <h2>1. Wybierz specjalizację</h2>
+    <p class="subtitle">Kliknij specjalizację, która Cię interesuje:</p>
+
+    {% if specializations %}
+        <div class="spec-cards-grid">
+            {% for spec in specializations %}
+                {% set is_active_spec = selected_specialization and selected_specialization.specialization_id == spec.specialization_id %}
+                <a href="{{ url_for('patient.book_select', specialization_id=spec.specialization_id) }}"
+                   class="spec-select-card {% if is_active_spec %}spec-select-active{% endif %}">
+                    <div class="spec-card-title">{{ spec.name }}</div>
+                    {% if spec.description %}
+                        <div class="spec-card-desc">{{ spec.description }}</div>
+                    {% endif %}
+                </a>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-muted">Obecnie brak dostępnych specjalizacji w klinice.</p>
+    {% endif %}
+</section>
+
+{# ============================================================================
+   KROK 2: LISTA TERAPEUTÓW DLA WYBRANEJ SPECJALIZACJI + NAJBLIŻSZY WOLNY TERMIN
+   ============================================================================ #}
+{% if selected_specialization %}
+<section class="card">
+    <h2 class="table-title-center">
+        2. Dostępni terapeuci — {{ selected_specialization.name }}
+    </h2>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Terapeuta</th>
+                <th>Najbliższy dostępny termin</th>
+                <th>Czas wizyty</th>
+                <th style="width: 170px;">Akcja</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if therapists_list %}
+                {% for item in therapists_list %}
+                    <tr>
+                        <td>
+                            <a href="{{ url_for('patient.book_calendar', therapist_id=item.therapist_id, specialization_id=selected_specialization.specialization_id, year=item.nearest_day.iso.split('-')[0] if item.nearest_day else '', month=item.nearest_day.iso.split('-')[1]|int if item.nearest_day else '', day=item.nearest_day.iso if item.nearest_day else '') }}"
+                               class="therapist-link">
+                                {{ item.full_name }}
+                            </a>
+                        </td>
+                        <td>
+                            {% if item.nearest_day %}
+                                <span class="badge badge-success" style="margin-bottom: 0;">
+                                    {{ item.nearest_day.label }} (od {{ item.nearest_day.first_hour }})
+                                </span>
+                            {% else %}
+                                <span class="text-muted">Brak wolnych terminów w grafiku</span>
+                            {% endif %}
+                        </td>
+                        <td>{{ item.duration_minutes }} min</td>
+                        <td>
+                            <a href="{{ url_for('patient.book_calendar', therapist_id=item.therapist_id, specialization_id=selected_specialization.specialization_id, year=item.nearest_day.iso.split('-')[0] if item.nearest_day else '', month=item.nearest_day.iso.split('-')[1]|int if item.nearest_day else '', day=item.nearest_day.iso if item.nearest_day else '') }}"
+                               class="btn-primary btn-sm"
+                               style="width: auto; display: inline-block; text-decoration: none;">
+                                Wybierz termin &rarr;
+                            </a>
+                        </td>
+                    </tr>
+                {% endfor %}
+            {% else %}
+                <tr>
+                    <td colspan="4" class="table-empty-cell">
+                        Brak aktywnych terapeutów przypisanych do specjalizacji {{ selected_specialization.name }}.
+                    </td>
+                </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+{% endblock %}

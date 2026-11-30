@@ -18,7 +18,8 @@
                         <a href="{{ url_for('patient.dashboard') }}">Podgląd panelu pacjenta</a>
                         <a href="{{ url_for('admin.health_check') }}" target="_blank">Diagnostyka JSON</a>
                     {% elif current_user.is_patient %}
-                        <a href="{{ url_for('patient.dashboard') }}">Panel pacjenta</a>
+                        <a href="{{ url_for('patient.dashboard') }}">Nadchodzące wizyty</a>
+                        <a href="{{ url_for('patient.book_select') }}">Zapisy</a>
                     {% endif %}
                     <span class="user-badge">{{ current_user.full_name }} ({{ current_user.roles | join(', ') }})</span>
                     <a href="{{ url_for('auth.logout') }}">Wyloguj</a>

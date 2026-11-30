@@ -229,7 +229,7 @@ def calculate_available_slots(
     schedules: list[Schedule],
     reservations: list[Reservation],
     duration_minutes: int,
-) -> list[dict[str, str]]:
+) -> list[dict[str, Any]]:
     """
     Oblicza dostępne okna czasowe (sloty) dla zadanego czasu trwania wizyty:
     - Uwzględnia bloki pracy terapeuty w danym dniu.
@@ -242,7 +242,7 @@ def calculate_available_slots(
         key=lambda r: r.start_at,
     )
 
-    available_slots: list[dict[str, str]] = []
+    available_slots: list[dict[str, Any]] = []
 
     for shift in sorted(schedules, key=lambda s: s.start_at):
         if not shift.is_active:
@@ -267,6 +267,7 @@ def calculate_available_slots(
                 slot_end = slot_start + duration
                 available_slots.append(
                     {
+                        "schedule_id": shift.schedule_id,
                         "start": slot_start.strftime("%H:%M"),
                         "end": slot_end.strftime("%H:%M"),
                         "label": f"{slot_start.strftime('%H:%M')} – {slot_end.strftime('%H:%M')}",

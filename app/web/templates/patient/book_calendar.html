@@ -1,0 +1,220 @@
+{# Dziedziczymy główny szablon strony #}
+{% extends "base.html" %}
+
+{% block title %}Wybór terminu — {{ therapist.user.full_name }}{% endblock %}
+
+{% block content %}
+{# ============================================================================
+   NAGŁÓWEK WYBRANEGO TERAPEUTY I SPECJALIZACJI
+   ============================================================================ #}
+<section class="card">
+    <div class="section-header">
+        <div>
+            <h1>{{ therapist.user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Wybrana specjalizacja: <strong>{{ specialization.name }}</strong>
+                (czas trwania wizyty: {{ calendar_data.duration_minutes }} min)
+            </p>
+        </div>
+        <a href="{{ url_for('patient.book_select', specialization_id=specialization.specialization_id) }}"
+           class="btn-secondary btn-inline">
+            &larr; Zmień terapeutę lub specjalizację
+        </a>
+    </div>
+</section>
+
+{# ============================================================================
+   INTERAKTYWNY KALENDARZ PACJENTA (BIEŻĄCY MIESIĄC + 4 DO PRZODU, BEZ WSTECZ)
+   ============================================================================ #}
+<section class="card">
+    {# Nawigacja miesiąca bezpośrednio nad kalendarzem #}
+    <div class="calendar-nav-bar">
+        {% if calendar_data.can_go_prev %}
+            <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                &larr; Poprzedni miesiąc
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
+        {% endif %}
+
+        <div class="calendar-month-title">
+            {{ calendar_data.month_name }} {{ calendar_data.year }}
+        </div>
+
+        {% if calendar_data.can_go_next %}
+            <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
+    </div>
+
+    {# Siatka 7-kolumnowa kalendarza #}
+    <div class="calendar-grid">
+        <div class="calendar-weekday">Pon</div>
+        <div class="calendar-weekday">Wt</div>
+        <div class="calendar-weekday">Śr</div>
+        <div class="calendar-weekday">Czw</div>
+        <div class="calendar-weekday">Pt</div>
+        <div class="calendar-weekday">Sob</div>
+        <div class="calendar-weekday">Nd</div>
+
+        {% for week in calendar_data.weeks %}
+            {% for day in week %}
+                {% if day is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% elif not day.is_clickable %}
+                    {# Dni z przeszłości (szare) oraz dni bez przyjęć terapeuty są nieklikalne #}
+                    <div class="calendar-cell pat-cal-{{ day.color_status }} pat-cal-disabled">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">{{ day.status_label }}</div>
+                    </div>
+                {% else %}
+                    {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == day.iso %}
+                    <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.year, month=calendar_data.month, day=day.iso) }}"
+                       class="calendar-cell pat-cal-{{ day.color_status }} {% if is_selected %}cal-selected{% endif %}">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">{{ day.status_label }}</div>
+                    </a>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+    </div>
+
+    {# Legenda kolorów pod kalendarzem pacjenta #}
+    <div class="calendar-legend-bottom">
+        <span class="legend-item"><span class="legend-dot dot-gray"></span> Termin minął</span>
+        <span class="legend-item"><span class="legend-dot dot-blue"></span> Dzisiaj</span>
+        <span class="legend-item"><span class="legend-dot dot-green"></span> Dużo wolnych terminów</span>
+        <span class="legend-item"><span class="legend-dot dot-purple"></span> 1–3 godziny wolne</span>
+        <span class="legend-item"><span class="legend-dot dot-red"></span> W pełni zajęty</span>
+    </div>
+
+    {# ========================================================================
+       PANEL / OKIENKO WYBRANEGO DNIA Z NAWIGACJĄ POPRZEDNI / NASTĘPNY DZIEŃ
+       ======================================================================== #}
+    {% if calendar_data.selected_day %}
+        <div class="day-detail-panel">
+            <div class="day-stepper-bar">
+                {# Przycisk "Poprzedni dzień" zablokowany, gdy oglądamy dzień dzisiejszy (cut-off point) #}
+                {% if calendar_data.selected_day.can_go_prev_day %}
+                    <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.selected_day.prev_day_year, month=calendar_data.selected_day.prev_day_month, day=calendar_data.selected_day.prev_day_iso) }}"
+                       class="btn-secondary btn-sm" style="text-decoration: none;">
+                        &larr; Poprzedni dzień
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">&larr; Poprzedni dzień</span>
+                {% endif %}
+
+                <div class="day-stepper-title">
+                    {{ calendar_data.selected_day.full_label }}
+                </div>
+
+                {% if calendar_data.selected_day.can_go_next_day %}
+                    <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.selected_day.next_day_year, month=calendar_data.selected_day.next_day_month, day=calendar_data.selected_day.next_day_iso) }}"
+                       class="btn-secondary btn-sm" style="text-decoration: none;">
+                        Następny dzień &rarr;
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">Następny dzień &rarr;</span>
+                {% endif %}
+            </div>
+
+            <h4 style="margin-top: 1rem; color: var(--primary);">Dostępne godziny do wyboru:</h4>
+
+            {% if calendar_data.selected_day.has_schedule and calendar_data.selected_day.free_slots %}
+                <div class="slots-wrap" style="margin-top: 0.75rem;">
+                    {% for slot in calendar_data.selected_day.free_slots %}
+                        <button type="button"
+                                class="slot-select-btn"
+                                data-slot-start="{{ slot.start }}"
+                                data-slot-label="{{ slot.label }}"
+                                data-date-iso="{{ calendar_data.selected_day.iso }}"
+                                data-date-full="{{ calendar_data.selected_day.full_label }}">
+                            {{ slot.label }}
+                        </button>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <p class="text-muted" style="margin-top: 0.5rem;">
+                    Brak wolnych godzin w wybranym dniu. Wybierz inny dzień w kalendarzu lub kliknij „Następny dzień”.
+                </p>
+            {% endif %}
+        </div>
+    {% endif %}
+</section>
+
+{# ============================================================================
+   MAŁE OKIENKO POP-UP POTWIERDZAJĄCE ZAPIS NA WIZYTĘ
+   ============================================================================ #}
+<div id="bookingPopupOverlay" class="modal-overlay" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="bookingModalTitle">
+        <h3 id="bookingModalTitle">Potwierdzenie zapisu na wizytę</h3>
+
+        <div class="modal-summary">
+            <p>
+                Zapisujesz się do:
+                <strong>{{ therapist.user.full_name }}</strong>
+            </p>
+            <p>
+                Specjalizacja:
+                <strong>{{ specialization.name }}</strong>
+            </p>
+            <p>
+                Dzień i godzina:
+                <strong id="popupDateTimeText"></strong>
+            </p>
+        </div>
+
+        <form method="POST" action="{{ url_for('patient.confirm_booking') }}">
+            <input type="hidden" name="therapist_id" value="{{ therapist.therapist_id }}">
+            <input type="hidden" name="specialization_id" value="{{ specialization.specialization_id }}">
+            <input type="hidden" name="work_date" id="popupWorkDateInput" value="">
+            <input type="hidden" name="start_time" id="popupStartTimeInput" value="">
+
+            <div class="modal-actions">
+                <button type="submit" class="btn-primary">Zapisz się</button>
+                <button type="button" id="closePopupBtn" class="btn-secondary">Anuluj</button>
+            </div>
+        </form>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const overlay = document.getElementById("bookingPopupOverlay");
+    const dateTimeText = document.getElementById("popupDateTimeText");
+    const workDateInput = document.getElementById("popupWorkDateInput");
+    const startTimeInput = document.getElementById("popupStartTimeInput");
+    const closeBtn = document.getElementById("closePopupBtn");
+    const slotButtons = document.querySelectorAll(".slot-select-btn");
+
+    slotButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            const dateFull = this.dataset.dateFull;
+            const slotLabel = this.dataset.slotLabel;
+            const dateIso = this.dataset.dateIso;
+            const slotStart = this.dataset.slotStart;
+
+            dateTimeText.textContent = dateFull + ", godz. " + slotLabel;
+            workDateInput.value = dateIso;
+            startTimeInput.value = slotStart;
+            overlay.hidden = false;
+        });
+    });
+
+    closeBtn.addEventListener("click", function () {
+        overlay.hidden = true;
+    });
+
+    overlay.addEventListener("click", function (event) {
+        if (event.target === overlay) {
+            overlay.hidden = true;
+        }
+    });
+});
+</script>
+{% endblock %}
