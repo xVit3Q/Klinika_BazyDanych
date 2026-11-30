@@ -2,7 +2,10 @@
 {% extends "base.html" %}
 
 {% block title %}Wybór terminu — {{ therapist.user.full_name }}{% endblock %}
-
+{% block main_class %}container container-wide{% endblock %}
+{% block main_attributes %}style="--patient-cal-max-width: {{ calendar_ui.patient_calendar_max_width_px }}px; 
+    --patient-cal-cell-height: {{ calendar_ui.patient_cell_min_height_px }}px; --patient-cal-day-font: {{ calendar_ui.patient_day_number_font_rem }}rem; 
+    --patient-cal-status-font: {{ calendar_ui.patient_status_font_rem }}rem;"{% endblock %}
 {% block content %}
 {# ============================================================================
    NAGŁÓWEK WYBRANEGO TERAPEUTY I SPECJALIZACJI
@@ -53,7 +56,7 @@
     </div>
 
     {# Siatka 7-kolumnowa kalendarza #}
-    <div class="calendar-grid">
+    <div class="calendar-grid patient-calendar-grid">
         <div class="calendar-weekday">Pon</div>
         <div class="calendar-weekday">Wt</div>
         <div class="calendar-weekday">Śr</div>
@@ -92,14 +95,24 @@
         <span class="legend-item"><span class="legend-dot dot-purple"></span> 1–3 godziny wolne</span>
         <span class="legend-item"><span class="legend-dot dot-red"></span> W pełni zajęty</span>
     </div>
+</section>
 
-    {# ========================================================================
-       PANEL / OKIENKO WYBRANEGO DNIA Z NAWIGACJĄ POPRZEDNI / NASTĘPNY DZIEŃ
-       ======================================================================== #}
-    {% if calendar_data.selected_day %}
-        <div class="day-detail-panel">
+{# ============================================================================
+   OKNO POP-UP WYBORU GODZINY ORAZ POTWIERDZENIA REZERWACJI
+   Otwiera się automatycznie po kliknięciu wybranego dnia w kalendarzu.
+   ============================================================================ #}
+{% if calendar_data.selected_day %}
+<div id="dayBookingModalOverlay" class="modal-overlay">
+    <div class="modal-box modal-box-wide" role="dialog" aria-modal="true" aria-labelledby="dayModalTitle">
+        {# Górny pasek z przyciskiem zamknięcia pop-upu #}
+        <div class="modal-top-bar">
+            <span class="modal-subtitle-tag">{{ therapist.user.full_name }} &bull; {{ specialization.name }}</span>
+            <button type="button" id="closeDayModalBtn" class="modal-close-btn" title="Zamknij okno">&times; Zamknij</button>
+        </div>
+
+        {# KROK 1 W POP-UPIE: NAWIGACJA DNIA (POPRZEDNI / NASTĘPNY) + DOSTĘPNE GODZINY #}
+        <div id="modalHoursStep">
             <div class="day-stepper-bar">
-                {# Przycisk "Poprzedni dzień" zablokowany, gdy oglądamy dzień dzisiejszy (cut-off point) #}
                 {% if calendar_data.selected_day.can_go_prev_day %}
                     <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, year=calendar_data.selected_day.prev_day_year, month=calendar_data.selected_day.prev_day_month, day=calendar_data.selected_day.prev_day_iso) }}"
                        class="btn-secondary btn-sm" style="text-decoration: none;">
@@ -109,7 +122,7 @@
                     <span class="btn-disabled-nav">&larr; Poprzedni dzień</span>
                 {% endif %}
 
-                <div class="day-stepper-title">
+                <div id="dayModalTitle" class="day-stepper-title">
                     {{ calendar_data.selected_day.full_label }}
                 </div>
 
@@ -139,58 +152,66 @@
                     {% endfor %}
                 </div>
             {% else %}
-                <p class="text-muted" style="margin-top: 0.5rem;">
-                    Brak wolnych godzin w wybranym dniu. Wybierz inny dzień w kalendarzu lub kliknij „Następny dzień”.
+                <p class="text-muted" style="margin-top: 0.75rem;">
+                    Brak wolnych godzin w wybranym dniu. Kliknij „Następny dzień” lub wybierz inny dzień w kalendarzu.
                 </p>
             {% endif %}
         </div>
-    {% endif %}
-</section>
 
-{# ============================================================================
-   MAŁE OKIENKO POP-UP POTWIERDZAJĄCE ZAPIS NA WIZYTĘ
-   ============================================================================ #}
-<div id="bookingPopupOverlay" class="modal-overlay" hidden>
-    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="bookingModalTitle">
-        <h3 id="bookingModalTitle">Potwierdzenie zapisu na wizytę</h3>
+        {# KROK 2 W POP-UPIE: POTWIERDZENIE ZAPISU PO KLIKNIĘCIU WYBRANEJ GODZINY #}
+        <div id="modalConfirmStep" hidden>
+            <h3>Potwierdzenie zapisu na wizytę</h3>
 
-        <div class="modal-summary">
-            <p>
-                Zapisujesz się do:
-                <strong>{{ therapist.user.full_name }}</strong>
-            </p>
-            <p>
-                Specjalizacja:
-                <strong>{{ specialization.name }}</strong>
-            </p>
-            <p>
-                Dzień i godzina:
-                <strong id="popupDateTimeText"></strong>
-            </p>
-        </div>
-
-        <form method="POST" action="{{ url_for('patient.confirm_booking') }}">
-            <input type="hidden" name="therapist_id" value="{{ therapist.therapist_id }}">
-            <input type="hidden" name="specialization_id" value="{{ specialization.specialization_id }}">
-            <input type="hidden" name="work_date" id="popupWorkDateInput" value="">
-            <input type="hidden" name="start_time" id="popupStartTimeInput" value="">
-
-            <div class="modal-actions">
-                <button type="submit" class="btn-primary">Zapisz się</button>
-                <button type="button" id="closePopupBtn" class="btn-secondary">Anuluj</button>
+            <div class="modal-summary">
+                <p>
+                    Zapisujesz się do:
+                    <strong>{{ therapist.user.full_name }}</strong>
+                </p>
+                <p>
+                    Specjalizacja:
+                    <strong>{{ specialization.name }}</strong>
+                </p>
+                <p>
+                    Dzień i godzina:
+                    <strong id="popupDateTimeText"></strong>
+                </p>
             </div>
-        </form>
+
+            <form method="POST" action="{{ url_for('patient.confirm_booking') }}">
+                <input type="hidden" name="therapist_id" value="{{ therapist.therapist_id }}">
+                <input type="hidden" name="specialization_id" value="{{ specialization.specialization_id }}">
+                <input type="hidden" name="work_date" id="popupWorkDateInput" value="">
+                <input type="hidden" name="start_time" id="popupStartTimeInput" value="">
+
+                <div class="modal-actions">
+                    <button type="submit" class="btn-primary">Zapisz się</button>
+                    <button type="button" id="backToHoursBtn" class="btn-secondary">&larr; Zmień godzinę</button>
+                </div>
+            </form>
+        </div>
     </div>
 </div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function () {
-    const overlay = document.getElementById("bookingPopupOverlay");
+    const overlay = document.getElementById("dayBookingModalOverlay");
+    const closeBtn = document.getElementById("closeDayModalBtn");
+    const hoursStep = document.getElementById("modalHoursStep");
+    const confirmStep = document.getElementById("modalConfirmStep");
+    const backToHoursBtn = document.getElementById("backToHoursBtn");
+
     const dateTimeText = document.getElementById("popupDateTimeText");
     const workDateInput = document.getElementById("popupWorkDateInput");
     const startTimeInput = document.getElementById("popupStartTimeInput");
-    const closeBtn = document.getElementById("closePopupBtn");
     const slotButtons = document.querySelectorAll(".slot-select-btn");
+
+    function closeModal() {
+        overlay.hidden = true;
+        // Usuwa parametr ?day=... z paska adresu bez przeładowania strony
+        const url = new URL(window.location.href);
+        url.searchParams.delete("day");
+        window.history.replaceState({}, "", url.toString());
+    }
 
     slotButtons.forEach(function (btn) {
         btn.addEventListener("click", function () {
@@ -202,19 +223,31 @@ document.addEventListener("DOMContentLoaded", function () {
             dateTimeText.textContent = dateFull + ", godz. " + slotLabel;
             workDateInput.value = dateIso;
             startTimeInput.value = slotStart;
-            overlay.hidden = false;
+
+            hoursStep.hidden = true;
+            confirmStep.hidden = false;
         });
     });
 
-    closeBtn.addEventListener("click", function () {
-        overlay.hidden = true;
+    backToHoursBtn.addEventListener("click", function () {
+        confirmStep.hidden = true;
+        hoursStep.hidden = false;
     });
+
+    closeBtn.addEventListener("click", closeModal);
 
     overlay.addEventListener("click", function (event) {
         if (event.target === overlay) {
-            overlay.hidden = true;
+            closeModal();
+        }
+    });
+
+    document.addEventListener("keydown", function (event) {
+        if (event.key === "Escape" && !overlay.hidden) {
+            closeModal();
         }
     });
 });
 </script>
+{% endif %}
 {% endblock %}

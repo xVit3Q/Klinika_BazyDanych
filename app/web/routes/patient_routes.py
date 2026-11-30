@@ -17,6 +17,7 @@ from app.web.services.staff_service import (
     get_active_specializations,
     get_therapist_by_id,
 )
+from app.clinic_settings import CALENDAR_UI_TABLE
 
 patient_bp = Blueprint("patient", __name__, url_prefix="/patient")
 
@@ -102,6 +103,7 @@ def book_calendar(therapist_id: int, specialization_id: int):
         therapist=therapist,
         specialization=specialization,
         calendar_data=calendar_data,
+        calendar_ui=CALENDAR_UI_TABLE,
     )
 
 

@@ -14,7 +14,6 @@
             <h1>{{ therapist.user.full_name }}</h1>
             <p class="subtitle" style="margin-bottom: 0;">
                 Specjalizacje:
-                {# Zbieramy wyłącznie aktywne specjalizacje przypisane do tego terapeuty #}
                 {% set active_specs = [] %}
                 {% for link in therapist.therapist_specializations %}
                     {% if link.is_active and link.specialization and link.specialization.is_active %}
@@ -25,13 +24,11 @@
             </p>
         </div>
 
-        {# Przycisk powrotu do głównej listy pracowników #}
         <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary btn-inline">
             &larr; Wróć do pracowników
         </a>
     </div>
 
-    {# Pasek zakładek przełączający widok między "Nadchodzące wizyty" a "Grafik" #}
     <div class="tabs-bar">
         <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='visits') }}"
            class="tab-link {% if active_tab == 'visits' %}tab-active{% endif %}">
@@ -52,18 +49,15 @@
     <h2 class="table-title-center">Nadchodzące wizyty (najbliższe {{ schedule_rules.upcoming_visits_days }} dni)</h2>
 
     <div class="week-days-list">
-        {# Iterujemy po kolejnych 7 dniach licząc od dzisiaj (np. "Poniedziałek dnia 30.11") #}
         {% for day_group in upcoming_week %}
             <div class="week-day-block">
                 <div class="week-day-header">
                     <span>{{ day_group.header_label }}</span>
-                    {# Wyróżniamy bieżący dzień etykietą "Dzisiaj" #}
                     {% if day_group.is_today %}
                         <span class="today-pill">Dzisiaj</span>
                     {% endif %}
                 </div>
 
-                {# Jeśli w danym dniu są zaplanowane wizyty, wyświetlamy je w poziomej tabeli #}
                 {% if day_group.visits %}
                     <table class="data-table" style="margin-top: 0;">
                         <thead>
@@ -87,12 +81,10 @@
                                         {% endif %}
                                     </td>
                                     <td>
-                                        {# Tekst potwierdzenia trzymamy w atrybucie data-confirm, aby uniknąć kolizji cudzysłowów w JS #}
                                         <form method="POST"
                                               action="{{ url_for('admin.cancel_therapist_reservation_route', therapist_id=therapist.therapist_id, reservation_id=visit.reservation_id) }}"
                                               data-confirm="Czy na pewno chcesz odwołać tę wizytę ({{ day_group.header_label }}, {{ visit.start_at.strftime('%H:%M') }})?"
                                               onsubmit="return confirm(this.dataset.confirm);">
-                                            {# Informujemy backend, aby po odwołaniu wrócił bezpośrednio do zakładki "visits" #}
                                             <input type="hidden" name="return_tab" value="visits">
                                             <button type="submit" class="btn-danger btn-sm">Odwołaj wizytę</button>
                                         </form>
@@ -102,7 +94,6 @@
                         </tbody>
                     </table>
                 {% else %}
-                    {# Komunikat wyświetlany, gdy dany dzień tygodnia jest wolny od wizyt #}
                     <div class="week-day-empty">Brak zaplanowanych wizyt</div>
                 {% endif %}
             </div>
@@ -123,14 +114,12 @@
             </p>
         </div>
 
-        {# Przycisk otwierający formularz masowego ustawiania dni pracy #}
         <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.year, month=calendar_data.month, day=calendar_data.selected_day.iso if calendar_data.selected_day else '') }}"
            class="btn-primary btn-inline">
             Zarządzaj grafikiem
         </a>
     </div>
 
-    {# Pasek nawigacji miesięcy bezpośrednio nad kalendarzem (ograniczony do +-4 miesięcy w backendzie) #}
     <div class="calendar-nav-bar">
         {% if calendar_data.can_go_prev %}
             <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule', year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
@@ -155,7 +144,6 @@
         {% endif %}
     </div>
 
-    {# Siatka 7-kolumnowa kalendarza (Poniedziałek – Niedziela) #}
     <div class="calendar-grid">
         <div class="calendar-weekday">Pon</div>
         <div class="calendar-weekday">Wt</div>
@@ -165,14 +153,11 @@
         <div class="calendar-weekday">Sob</div>
         <div class="calendar-weekday">Nd</div>
 
-        {# Pętla po tygodniach i pojedynczych dniach wygenerowanych przez schedule_service.py #}
         {% for week in calendar_data.weeks %}
             {% for day in week %}
                 {% if day is none %}
-                    {# Pusta kratka dla dni należących do sąsiedniego miesiąca #}
                     <div class="calendar-cell calendar-empty"></div>
                 {% else %}
-                    {# Sprawdzamy, czy ten konkretny dzień został kliknięty przez użytkownika #}
                     {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == day.iso %}
                     <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule', year=calendar_data.year, month=calendar_data.month, day=day.iso) }}"
                        class="calendar-cell cal-status-{{ day.color_status }} {% if is_selected %}cal-selected{% endif %}">
@@ -187,7 +172,6 @@
         {% endfor %}
     </div>
 
-    {# Legenda kolorów umieszczona pod kalendarzem #}
     <div class="calendar-legend-bottom">
         <span class="legend-item"><span class="legend-dot dot-green"></span> Brak wizyt (wolny dzień pracy)</span>
         <span class="legend-item"><span class="legend-dot dot-blue"></span> 1–2 wizyty</span>
@@ -195,18 +179,18 @@
         <span class="legend-item"><span class="legend-dot dot-none"></span> Brak grafiku</span>
     </div>
 
-    {# Panel szczegółów wyświetlany po kliknięciu dowolnego dnia w kalendarzu #}
     {% if calendar_data.selected_day %}
         <div class="day-detail-panel">
             <div class="section-header" style="margin-bottom: 0.75rem;">
                 <h3>{{ calendar_data.selected_day.display_label }}</h3>
                 <div class="action-buttons">
-                    <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.year, month=calendar_data.month, day=calendar_data.selected_day.iso) }}"
-                       class="btn-primary btn-sm" style="width: auto; text-decoration: none;">
-                        Zmień godziny dnia
-                    </a>
+                    {% if not calendar_data.selected_day.is_past %}
+                        <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.year, month=calendar_data.month, day=calendar_data.selected_day.iso) }}"
+                           class="btn-primary btn-sm" style="width: auto; text-decoration: none;">
+                            Zmień godziny dnia
+                        </a>
+                    {% endif %}
 
-                    {# Przycisk odwołania całego dnia pracy (widoczny tylko wtedy, gdy w tym dniu jest ustawiony grafik) #}
                     {% if calendar_data.selected_day.has_schedule %}
                         <form method="POST"
                               action="{{ url_for('admin.cancel_therapist_day_route', therapist_id=therapist.therapist_id) }}"
@@ -222,7 +206,6 @@
             {% if calendar_data.selected_day.has_schedule %}
                 <p><strong>Godziny przyjęć:</strong> {{ calendar_data.selected_day.shifts | join(', ') }}</p>
 
-                {# Tabela umówionych wizyt w wybranym dniu z możliwością odwołania pojedynczej wizyty #}
                 <h4 style="margin-top: 1rem; color: var(--primary);">
                     Umówione wizyty w tym dniu ({{ calendar_data.selected_day.visits_count }}):
                 </h4>
@@ -249,7 +232,6 @@
                                         {% endif %}
                                     </td>
                                     <td>
-                                        {# Bezpieczne okno potwierdzenia odwołania pojedynczej wizyty z widoku kalendarza #}
                                         <form method="POST"
                                               action="{{ url_for('admin.cancel_therapist_reservation_route', therapist_id=therapist.therapist_id, reservation_id=visit.reservation_id) }}"
                                               data-confirm="Czy na pewno chcesz odwołać wizytę o godzinie {{ visit.start_at.strftime('%H:%M') }}?"
@@ -267,7 +249,6 @@
                     <p class="text-muted">Brak umówionych wizyt w tym dniu.</p>
                 {% endif %}
 
-                {# Dynamicznie obliczone wolne sloty godzinowe dla każdej specjalizacji terapeuty #}
                 <h4 style="margin-top: 1.25rem; color: var(--primary);">Dostępne okna godzinowe dla pacjenta:</h4>
                 {% for spec_group in calendar_data.selected_day.slots_by_specialization %}
                     <div class="spec-slots-block">

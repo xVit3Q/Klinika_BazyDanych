@@ -64,15 +64,21 @@ CALENDAR_STATUS_TABLE = {
 
 # ==============================================================================
 # TABELA 4: PROGI KOLORYSTYCZNE KALENDARZA PACJENTA (PANEL PACJENTA)
-# - Dni z przeszłości (< dzisiaj) -> SZARY (nieaktywne)
-# - Dzisiaj -> NIEBIESKI
-# - Dni przyszłe z grafikiem terapeuty:
-#     * 0 wolnych okienek -> CZERWONY (w pełni zajęty)
-#     * od 0 do "purple_max_free_hours" wolnych godzin -> FIOLETOWY (1–3h wolne)
-#     * powyżej "purple_max_free_hours" wolnych godzin -> ZIELONY (dużo wolnych terminów)
 # ==============================================================================
 PATIENT_CALENDAR_STATUS_TABLE = {
     "purple_max_free_hours": 3.0,  # Do 3 wolnych godzin włącznie -> kolor FIOLETOWY, powyżej -> ZIELONY
+}
+
+
+# ==============================================================================
+# TABELA 5: WYMIARY KALENDARZA PACJENTA (ŁATWE SKALOWANIE ROZMIARU)
+# Zmień poniższe liczby, aby powiększyć lub pomniejszyć kalendarz rezerwacji pacjenta.
+# ==============================================================================
+CALENDAR_UI_TABLE = {
+    "patient_calendar_max_width_px": 1240,  # Szerokość kontenera kalendarza w px (reszta strony ma 980 px)
+    "patient_cell_min_height_px": 115,      # Wysokość pojedynczej kratki dnia w px (wcześniej 82 px)
+    "patient_day_number_font_rem": 1.2,     # Wielkość cyfry dnia (w rem)
+    "patient_status_font_rem": 0.82,        # Wielkość opisu statusu w kratce dnia (w rem)
 }
 
 

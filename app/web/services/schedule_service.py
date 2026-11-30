@@ -80,10 +80,18 @@ def save_therapist_schedule_for_days(
     end_hour: int,
 ) -> tuple[bool, str]:
     """
-    Zapisuje wybrane godziny pracy (start_hour - end_hour) dla wszystkich zaznaczonych dni.
+    Zapisuje wybrane godziny pracy (start_hour - end_hour) dla zaznaczonych dni.
+    Blokuje możliwość ustawiania grafiku na dni lub godziny, które już minęły.
     """
     if not selected_dates:
         return False, "Zaznacz w kalendarzu przynajmniej jeden dzień pracy."
+
+    now = datetime.now()
+    today = now.date()
+
+    # Blokada dni, które już minęły
+    if any(d < today for d in selected_dates):
+        return False, "Nie można dodać ani edytować grafiku dla dni, które już minęły."
 
     min_h = CLINIC_SCHEDULE_TABLE["work_day_start_hour"]
     max_h = CLINIC_SCHEDULE_TABLE["work_day_end_hour"]
@@ -94,6 +102,12 @@ def save_therapist_schedule_for_days(
             f"Godzina rozpoczęcia musi być wcześniejsza niż zakończenia "
             f"i mieścić się w przedziale {min_h:02d}:00–{max_h:02d}:00.",
         )
+
+    # Blokada dzisiejszego dnia, jeśli godzina zakończenia zmiany już minęła
+    if today in selected_dates:
+        today_end_dt = datetime.combine(today, time(hour=end_hour, minute=0))
+        if today_end_dt <= now:
+            return False, "Wybrane godziny pracy na dzisiejszy dzień już minęły."
 
     saved_count = 0
     skipped_dates: list[str] = []
@@ -150,10 +164,7 @@ def save_therapist_schedule_for_days(
 
 def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]:
     """
-    Odwołuje cały dzień pracy terapeuty:
-    - Dezaktywuje grafik (Schedule.is_active = False) w tym dniu.
-    - Anuluje wszystkie aktywne rezerwacje w tym dniu (status = 'CANCELLED', is_active = False)
-      oraz powiązane z nimi płatności.
+    Odwołuje cały dzień pracy terapeuty oraz anuluje powiązane aktywne rezerwacje.
     """
     day_start = datetime.combine(work_date, time.min)
     day_end = datetime.combine(work_date, time.max)
@@ -231,10 +242,7 @@ def calculate_available_slots(
     duration_minutes: int,
 ) -> list[dict[str, Any]]:
     """
-    Oblicza dostępne okna czasowe (sloty) dla zadanego czasu trwania wizyty:
-    - Uwzględnia bloki pracy terapeuty w danym dniu.
-    - Pomija przedziały zajęte przez aktywne rezerwacje.
-    - Przesuwa kolejne godziny przy dłuższych wizytach i odrzuca okna wykraczające poza czas pracy.
+    Oblicza dostępne okna czasowe (sloty) dla zadanego czasu trwania wizyty.
     """
     duration = timedelta(minutes=duration_minutes)
     active_reservations = sorted(
@@ -279,10 +287,6 @@ def calculate_available_slots(
 
 
 def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
-    """
-    Pobiera nadchodzące wizyty z kroczącego tygodnia do przodu (7 dni licząc od dzisiaj)
-    i grupuje je po kolejnych dniach z nagłówkiem np. 'Poniedziałek dnia 30.11'.
-    """
     today = date.today()
     days_ahead = CLINIC_SCHEDULE_TABLE["upcoming_visits_days"]
     end_date = today + timedelta(days=days_ahead - 1)
@@ -339,10 +343,7 @@ def build_therapist_month_calendar(
     month: int,
     selected_day_str: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Buduje dane miesięcznego kalendarza terapeuty z ograniczeniem do [-4, +4] miesięcy
-    oraz kolorowaniem dni (zielony / niebieski / czerwony).
-    """
+    today = date.today()
     year, month, can_go_prev, can_go_next = clamp_calendar_month(year, month)
 
     month_start = datetime(year, month, 1, 0, 0, 0)
@@ -473,6 +474,7 @@ def build_therapist_month_calendar(
                 "iso": day_iso,
                 "day_number": day_obj.day,
                 "weekday_index": day_obj.weekday(),
+                "is_past": day_obj < today,
                 "display_label": f"{POLISH_WEEKDAYS[day_obj.weekday()]} dnia {day_obj.strftime('%d.%m')}",
                 "color_status": color_status,
                 "status_label": status_label,

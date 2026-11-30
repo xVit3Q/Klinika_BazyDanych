@@ -8,7 +8,7 @@
         <div>
             <h1>Zarządzaj grafikiem — {{ therapist.user.full_name }}</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Kliknij dowolne dni w kalendarzu, aby je zaznaczyć, a następnie wybierz wspólne godziny pracy (domyślnie {{ '%02d:00' % schedule_rules.default_shift_start_hour }}–{{ '%02d:00' % schedule_rules.default_shift_end_hour }}).
+                Kliknij przyszłe lub dzisiejsze dni w kalendarzu, aby je zaznaczyć, a następnie wybierz wspólne godziny pracy (domyślnie {{ '%02d:00' % schedule_rules.default_shift_start_hour }}–{{ '%02d:00' % schedule_rules.default_shift_end_hour }}).
             </p>
         </div>
         <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule', year=calendar_data.year, month=calendar_data.month) }}"
@@ -17,7 +17,7 @@
         </a>
     </div>
 
-    <!-- Nawigacja miesiąca bezpośrednio nad kalendarzem -->
+    {# Nawigacja miesiąca bezpośrednio nad kalendarzem #}
     <div class="calendar-nav-bar">
         {% if calendar_data.can_go_prev %}
             <a href="{{ url_for('admin.manage_therapist_schedule', therapist_id=therapist.therapist_id, year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
@@ -42,7 +42,7 @@
         {% endif %}
     </div>
 
-    <!-- Interaktywny kalendarz wielokrotnego wyboru dni -->
+    {# Interaktywny kalendarz wielokrotnego wyboru dni (dni minione zablokowane) #}
     <div class="calendar-grid" id="schedulePickerGrid">
         <div class="calendar-weekday">Pon</div>
         <div class="calendar-weekday">Wt</div>
@@ -56,6 +56,15 @@
             {% for day in week %}
                 {% if day is none %}
                     <div class="calendar-cell calendar-empty"></div>
+                {% elif day.is_past %}
+                    {# Dni, które już minęły, są wyszarzone i nieklikalne #}
+                    <div class="calendar-cell picker-day-past">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">Minął</div>
+                        {% if day.shifts %}
+                            <div class="cal-day-shifts">{{ day.shifts | join(', ') }}</div>
+                        {% endif %}
+                    </div>
                 {% else %}
                     <button type="button"
                             class="calendar-cell picker-day-btn {% if day.has_schedule %}picker-has-schedule{% endif %}"
@@ -76,14 +85,15 @@
         {% endfor %}
     </div>
 
-    <!-- Legenda pod kalendarzem -->
+    {# Legenda pod kalendarzem #}
     <div class="calendar-legend-bottom">
+        <span class="legend-item"><span class="legend-dot dot-gray"></span> Termin minął (zablokowany)</span>
         <span class="legend-item"><span class="legend-dot dot-green"></span> Dzień już zapisany w grafiku</span>
         <span class="legend-item"><span class="legend-dot dot-selected"></span> Dzień zaznaczony do zapisu</span>
         <span class="legend-item"><span class="legend-dot dot-none"></span> Dzień wolny</span>
     </div>
 
-    <!-- Formularz godzin dla zaznaczonych dni -->
+    {# Formularz godzin dla zaznaczonych dni #}
     <form method="POST" class="picker-controls-box" novalidate>
         {{ form.hidden_tag() }}
 
@@ -145,6 +155,7 @@ document.addEventListener("DOMContentLoaded", function () {
     const countSpan = document.getElementById("selectedCount");
     const listTextSpan = document.getElementById("selectedListText");
     const dayButtons = Array.from(document.querySelectorAll(".picker-day-btn"));
+    const availableDatesSet = new Set(dayButtons.map(btn => btn.dataset.date));
     const selectWeekdaysBtn = document.getElementById("selectWeekdaysBtn");
     const clearSelectionBtn = document.getElementById("clearSelectionBtn");
 
@@ -152,7 +163,7 @@ document.addEventListener("DOMContentLoaded", function () {
         (hiddenInput.value || "")
             .split(",")
             .map(s => s.trim())
-            .filter(Boolean)
+            .filter(d => d && availableDatesSet.has(d))
     );
 
     function syncUI() {

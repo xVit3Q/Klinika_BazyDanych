@@ -178,7 +178,11 @@ def manage_therapist_schedule(therapist_id: int):
         form.end_hour.data = CLINIC_SCHEDULE_TABLE["default_shift_end_hour"]
         prefill_day = request.args.get("day", "").strip()
         if prefill_day:
-            form.selected_dates.data = prefill_day
+            try:
+                if date.fromisoformat(prefill_day) >= date.today():
+                    form.selected_dates.data = prefill_day
+            except ValueError:
+                pass
 
     if form.validate_on_submit():
         raw_dates = [d.strip() for d in form.selected_dates.data.split(",") if d.strip()]
