@@ -1,0 +1,146 @@
+{% extends "base.html" %}
+
+{% block title %}Profil terapeuty: {{ user.full_name }} — Podgląd administratora{% endblock %}
+
+{% block content %}
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Profil terapeuty — {{ user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Podgląd danych osobowych, uprawnień zawodowych, salda oraz historii transakcji pracownika.
+            </p>
+        </div>
+
+        <div class="action-buttons">
+            <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id) }}"
+               class="btn-primary btn-inline">
+                &larr; Wróć do panelu terapeuty
+            </a>
+            <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary btn-inline">
+                Lista pracowników
+            </a>
+        </div>
+    </div>
+
+    <div class="profile-grid">
+        <div class="profile-field-box">
+            <span class="profile-field-label">Imię i nazwisko</span>
+            <div class="profile-field-value">{{ user.full_name }}</div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Login / adres e-mail konta</span>
+            <div class="profile-field-value">{{ user.email }}</div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Numer licencji zawodowej (PWZ)</span>
+            <div class="profile-field-value">{{ therapist.license_number }}</div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Aktualne wirtualne saldo</span>
+            <div class="profile-field-balance">{{ wallet_balance }} PLN</div>
+        </div>
+
+        <div class="profile-field-box" style="grid-column: 1 / -1;">
+            <span class="profile-field-label">Przypisane specjalizacje i stawki konsultacji</span>
+            {% if active_specializations %}
+                <div class="spec-badges-list">
+                    {% for spec in active_specializations %}
+                        <span class="spec-pill-tag">{{ spec.name }} — {{ spec.price }}</span>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="profile-field-readonly">Brak aktywnych specjalizacji</div>
+            {% endif %}
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Informacje administracyjne</h2>
+    <p class="subtitle">
+        Dane techniczne konta pracownika, status aktywności w bazie oraz statystyki przyjęć.
+    </p>
+
+    <div class="profile-grid" style="margin-bottom: 0;">
+        <div class="profile-field-box">
+            <span class="profile-field-label">Identyfikatory w bazie danych</span>
+            <div class="profile-field-value">
+                ID użytkownika: #{{ user.user_id }} &bull; ID terapeuty: #{{ therapist.therapist_id }}
+            </div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Status konta i profilu</span>
+            <div>
+                {% if user.is_active and therapist.is_active %}
+                    <span class="badge badge-success" style="margin-bottom: 0;">Aktywny</span>
+                {% else %}
+                    <span class="badge badge-danger" style="margin-bottom: 0;">Nieaktywny</span>
+                {% endif %}
+                <span class="text-muted" style="font-size: 0.85rem; margin-left: 0.4rem;">
+                    Role: {{ user.roles | join(', ') }}
+                </span>
+            </div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Data utworzenia i ostatniej aktualizacji</span>
+            <div class="profile-field-value" style="font-size: 0.94rem;">
+                Utworzono: {{ therapist.created_at.strftime('%d.%m.%Y %H:%M') }}<br>
+                Aktualizacja: {{ therapist.updated_at.strftime('%d.%m.%Y %H:%M') }}
+            </div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Statystyki grafiku i wizyt</span>
+            <div class="profile-field-value" style="font-size: 0.94rem;">
+                Nadchodzące wizyty: <strong>{{ stats.upcoming_visits }}</strong> &bull;
+                Zakończone: <strong>{{ stats.completed_visits }}</strong><br>
+                Nadchodzące bloki grafiku: <strong>{{ stats.active_schedules }}</strong>
+            </div>
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <h2>Historia transakcji terapeuty</h2>
+    <p class="subtitle">
+        Pełny rejestr wpływów z wizyt, korekt przy zwrotach dla pacjentów oraz operacji testowych.
+    </p>
+
+    {% if transactions %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 155px;">Data i godzina</th>
+                    <th style="width: 195px;">Rodzaj operacji</th>
+                    <th>Opis</th>
+                    <th style="width: 130px;">Kwota</th>
+                    <th style="width: 135px;">Saldo po</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tx in transactions %}
+                    <tr>
+                        <td>{{ tx.created_at_label }}</td>
+                        <td><strong>{{ tx.type_label }}</strong></td>
+                        <td>{{ tx.description }}</td>
+                        <td>
+                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
+                                {{ tx.amount_formatted }}
+                            </span>
+                        </td>
+                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-muted">Brak zarejestrowanych operacji na koncie terapeuty.</p>
+    {% endif %}
+</section>
+{% endblock %}

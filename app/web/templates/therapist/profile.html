@@ -1,0 +1,203 @@
+{% extends "base.html" %}
+
+{% block title %}Profil terapeuty — KlinikaMed{% endblock %}
+
+{% block content %}
+{# ============================================================================
+   SEKCJA 1: DANE PROFILOWE TERAPEUTY (TRYB PODGLĄDU <-> TRYB EDYCJI)
+   ============================================================================ #}
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Profil terapeuty</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Dane Twojego konta pracownika, uprawnienia zawodowe, saldo oraz historia transakcji.
+            </p>
+        </div>
+
+        <a href="{{ url_for('therapist.dashboard', tab='visits') }}" class="btn-secondary btn-inline">
+            &larr; Wróć do panelu
+        </a>
+    </div>
+
+    <form id="therapistProfileForm"
+          method="POST"
+          action="{{ url_for('therapist.profile') }}"
+          data-start-edit="{{ '1' if start_in_edit_mode else '0' }}">
+        {% if csrf_token is defined %}
+            <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+        {% endif %}
+
+        <div class="profile-grid">
+            {# Imię (edytowalne samodzielnie przez terapeutę) #}
+            <div class="profile-field-box">
+                <label for="firstNameInput" class="profile-field-label">Imię</label>
+                <div id="firstNameViewText" class="profile-field-value">{{ user.first_name }}</div>
+                <input type="text"
+                       id="firstNameInput"
+                       name="first_name"
+                       class="form-control"
+                       maxlength="100"
+                       required
+                       value="{{ user.first_name }}"
+                       data-original="{{ user.first_name }}"
+                       hidden>
+            </div>
+
+            {# Nazwisko (edytowalne samodzielnie przez terapeutę) #}
+            <div class="profile-field-box">
+                <label for="lastNameInput" class="profile-field-label">Nazwisko</label>
+                <div id="lastNameViewText" class="profile-field-value">{{ user.last_name }}</div>
+                <input type="text"
+                       id="lastNameInput"
+                       name="last_name"
+                       class="form-control"
+                       maxlength="100"
+                       required
+                       value="{{ user.last_name }}"
+                       data-original="{{ user.last_name }}"
+                       hidden>
+            </div>
+
+            {# Login / adres e-mail — zarządzany administracyjnie #}
+            <div class="profile-field-box">
+                <span class="profile-field-label">Login / adres e-mail (zarządzany przez administratora)</span>
+                <div class="profile-field-readonly">{{ user.email }}</div>
+            </div>
+
+            {# Numer licencji zawodowej — zarządzany administracyjnie #}
+            <div class="profile-field-box">
+                <span class="profile-field-label">Numer licencji zawodowej (PWZ)</span>
+                <div class="profile-field-readonly">{{ therapist.license_number }}</div>
+            </div>
+
+            {# Wirtualne saldo konta #}
+            <div class="profile-field-box">
+                <span class="profile-field-label">Wirtualne saldo konta</span>
+                <div class="profile-field-balance">{{ wallet_balance }} PLN</div>
+            </div>
+
+            {# Przypisane specjalizacje — zarządzane przez administratora #}
+            <div class="profile-field-box">
+                <span class="profile-field-label">Przypisane specjalizacje (nadawane przez administratora)</span>
+                {% if active_specializations %}
+                    <div class="spec-badges-list">
+                        {% for spec in active_specializations %}
+                            <span class="spec-pill-tag">{{ spec.name }} ({{ spec.price }})</span>
+                        {% endfor %}
+                    </div>
+                {% else %}
+                    <div class="profile-field-readonly">Brak przypisanych specjalizacji</div>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="profile-actions-bar">
+            <button type="button" id="primaryTherapistActionBtn" class="btn-primary btn-inline">
+                Zmień dane
+            </button>
+            <button type="button" id="cancelTherapistEditBtn" class="btn-secondary btn-inline" hidden>
+                Anuluj
+            </button>
+        </div>
+    </form>
+</section>
+
+{# ============================================================================
+   SEKCJA 2: HISTORIA TRANSAKCJI ZWIĄZANYCH Z WIZYTAMI
+   ============================================================================ #}
+<section class="card">
+    <h2>Historia transakcji</h2>
+    <p class="subtitle">
+        Zestawienie wpływów za opłacone wizyty, korekt przy zwrotach oraz salda początkowego.
+    </p>
+
+    {% if transactions %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 155px;">Data i godzina</th>
+                    <th style="width: 195px;">Rodzaj operacji</th>
+                    <th>Opis</th>
+                    <th style="width: 130px;">Kwota</th>
+                    <th style="width: 135px;">Saldo po</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tx in transactions %}
+                    <tr>
+                        <td>{{ tx.created_at_label }}</td>
+                        <td><strong>{{ tx.type_label }}</strong></td>
+                        <td>{{ tx.description }}</td>
+                        <td>
+                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
+                                {{ tx.amount_formatted }}
+                            </span>
+                        </td>
+                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-muted">Brak zarejestrowanych operacji na Twoim koncie.</p>
+    {% endif %}
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const profileForm = document.getElementById("therapistProfileForm");
+    const startInEditMode = Boolean(profileForm && profileForm.dataset.startEdit === "1");
+
+    const primaryBtn = document.getElementById("primaryTherapistActionBtn");
+    const cancelBtn = document.getElementById("cancelTherapistEditBtn");
+
+    const firstView = document.getElementById("firstNameViewText");
+    const firstInput = document.getElementById("firstNameInput");
+    const lastView = document.getElementById("lastNameViewText");
+    const lastInput = document.getElementById("lastNameInput");
+
+    let isEditing = false;
+
+    function enterEditMode() {
+        isEditing = true;
+        firstView.hidden = true;
+        lastView.hidden = true;
+        firstInput.hidden = false;
+        lastInput.hidden = false;
+
+        primaryBtn.textContent = "Zapisz zmiany";
+        cancelBtn.hidden = false;
+        firstInput.focus();
+    }
+
+    function exitEditModeWithoutSaving() {
+        isEditing = false;
+        firstInput.value = firstInput.dataset.original || "";
+        lastInput.value = lastInput.dataset.original || "";
+
+        firstInput.hidden = true;
+        lastInput.hidden = true;
+        firstView.hidden = false;
+        lastView.hidden = false;
+
+        primaryBtn.textContent = "Zmień dane";
+        cancelBtn.hidden = true;
+    }
+
+    primaryBtn.addEventListener("click", function () {
+        if (!isEditing) {
+            enterEditMode();
+        } else {
+            profileForm.submit();
+        }
+    });
+
+    cancelBtn.addEventListener("click", exitEditModeWithoutSaving);
+
+    if (startInEditMode) {
+        enterEditMode();
+    }
+});
+</script>
+{% endblock %}

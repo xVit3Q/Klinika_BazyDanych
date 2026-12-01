@@ -1,91 +1,64 @@
-{# Dziedziczymy główny szablon bazowy aplikacji #}
 {% extends "base.html" %}
 
 {% block title %}Zarządzaj pracownikami — Panel administratora{% endblock %}
 
 {% block content %}
-{# ============================================================================
-   SEKCJA 1: NAGŁÓWEK ZAKŁADKI ORAZ PRZYCISK DODAWANIA TERAPEUTY
-   ============================================================================ #}
 <section class="card">
     <div class="section-header">
         <div>
             <h1>Zarządzaj pracownikami</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Kliknij wybranego terapeutę, aby zobaczyć jego nadchodzące wizyty i grafik pracy.
+                Kliknij imię i nazwisko terapeuty, aby otworzyć jego panel (wizyty, grafik, saldo oraz podgląd profilu).
             </p>
         </div>
-        <a href="{{ url_for('admin.add_therapist') }}" class="btn-primary btn-inline">+ Dodaj terapeutę</a>
-    </div>
-</section>
 
-{# ============================================================================
-   SEKCJA 2: POZIOMA TABELA AKTYWNYCH PRACOWNIKÓW
-   ============================================================================ #}
-<section class="card">
-    <h2 class="table-title-center">Pracownicy</h2>
+        <a href="{{ url_for('admin.add_therapist') }}" class="btn-primary btn-inline">
+            + Dodaj terapeutę
+        </a>
+    </div>
 
     <table class="data-table">
         <thead>
             <tr>
-                <th>Imię i nazwisko terapeuty</th>
+                <th>Imię i nazwisko</th>
                 <th>Specjalizacje</th>
-                <th style="width: 240px;">Akcje</th>
+                <th>Nr licencji (PWZ)</th>
+                <th style="width: 115px;">Akcje</th>
             </tr>
         </thead>
         <tbody>
             {% if therapists %}
-                {# Wyświetlamy wyłącznie terapeutów ze statusem is_active = True #}
                 {% for therapist in therapists %}
                     <tr>
                         <td>
-                            {# Kliknięcie w imię i nazwisko przenosi do szczegółów terapeuty (domyślnie zakładka wizyt) #}
                             <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id) }}"
                                class="therapist-link">
-                                {{ therapist.user.first_name }} {{ therapist.user.last_name }}
+                                {{ therapist.user.full_name }}
                             </a>
                         </td>
                         <td>
-                            {# Filtrujemy przypisane specjalizacje, aby pokazać tylko aktywne #}
                             {% set active_specs = [] %}
                             {% for link in therapist.therapist_specializations %}
                                 {% if link.is_active and link.specialization and link.specialization.is_active %}
                                     {% set _ = active_specs.append(link.specialization.name) %}
                                 {% endif %}
                             {% endfor %}
-
-                            {% if active_specs %}
-                                {{ active_specs | join(', ') }}
-                            {% else %}
-                                <span class="text-muted">Brak przypisanych specjalizacji</span>
-                            {% endif %}
+                            {{ active_specs | join(', ') if active_specs else 'Brak' }}
                         </td>
+                        <td>{{ therapist.license_number }}</td>
                         <td>
-                            <div class="action-buttons">
-                                {# Przycisk przenoszący bezpośrednio do zakładki "Grafik" tego terapeuty #}
-                                <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='schedule') }}"
-                                   class="btn-primary btn-sm"
-                                   style="width: auto; text-decoration: none;">
-                                    Zobacz grafik
-                                </a>
-
-                                {# Formularz dezaktywacji (soft delete: ustawia is_active = False bez kasowania z MySQL) #}
-                                <form method="POST"
-                                      action="{{ url_for('admin.deactivate_therapist_route', therapist_id=therapist.therapist_id) }}"
-                                      data-confirm="Czy na pewno chcesz usunąć terapeutę {{ therapist.user.first_name }} {{ therapist.user.last_name }} z aktywnej listy? Jego rekord pozostanie w bazie danych jako nieaktywny."
-                                      onsubmit="return confirm(this.dataset.confirm);">
-                                    <button type="submit" class="btn-danger btn-sm">Usuń</button>
-                                </form>
-                            </div>
+                            <form method="POST"
+                                  action="{{ url_for('admin.deactivate_therapist_route', therapist_id=therapist.therapist_id) }}"
+                                  data-confirm="Czy na pewno chcesz dezaktywować profil terapeuty {{ therapist.user.full_name }}?"
+                                  onsubmit="return confirm(this.dataset.confirm);">
+                                <button type="submit" class="btn-danger btn-sm">Usuń</button>
+                            </form>
                         </td>
                     </tr>
                 {% endfor %}
             {% else %}
-                {# Komunikat wyświetlany, gdy tabela aktywnych terapeutów jest pusta #}
                 <tr>
-                    <td colspan="3" class="table-empty-cell">
-                        Brak aktywnych terapeutów. Kliknij przycisk „+ Dodaj terapeutę”, aby dodać pierwszego pracownika.
-                    </td>
+                    <td colspan="4" class="table-empty-cell">Brak aktywnych terapeutów w bazie danych.</td>
                 </tr>
             {% endif %}
         </tbody>

@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 
 from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
@@ -8,7 +8,7 @@ from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
 from app.database import db
-from app.database.models import Patient
+from app.database.models import Patient, Reservation, Schedule
 from app.web import role_required
 from app.web.forms.admin_forms import (
     AddTherapistStep1Form,
@@ -20,14 +20,16 @@ from app.web.services.payment_service import (
     adjust_wallet_balance_for_testing,
     ensure_patient_wallet_ready,
     ensure_therapist_wallet_ready,
+    get_therapist_wallet_transactions,
+    settle_on_site_payment,
 )
 from app.web.services.schedule_service import (
+    build_therapist_dashboard_context,
     build_therapist_month_calendar,
     cancel_single_reservation,
     cancel_therapist_day,
     get_hour_choices,
     get_today_schedule_constraints,
-    get_upcoming_week_grouped,
     save_therapist_schedule_for_days,
 )
 from app.web.services.staff_service import (
@@ -78,7 +80,7 @@ def health_check():
 
 
 # ==============================================================================
-# 2. ZARZĄDZANIE PRACOWNIKAMI (LISTA, DWUETAPOWE DODAWANIE, DEZAKTYWACJA)
+# 2. ZARZĄDZANIE PRACOWNIKAMI (LISTA, PANEL TERAPEUTY, PODGLĄD PROFILU)
 # ==============================================================================
 @admin_bp.route("/staff")
 @login_required
@@ -89,17 +91,99 @@ def manage_staff():
     return render_template("admin/staff.html", therapists=therapists)
 
 
+@admin_bp.route("/staff/<int:therapist_id>")
+@login_required
+@role_required("admin")
+def therapist_details(therapist_id: int):
+    """
+    Wyświetla administratorowi dokładny widok panelu wybranego terapeuty
+    (identyczny z widokiem po zalogowaniu na konto terapeuty) wraz z dostępem do podglądu profilu.
+    """
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        flash("Nie znaleziono aktywnego terapeuty.", "warning")
+        return redirect(url_for("admin.manage_staff"))
+
+    return render_template(
+        "therapist/dashboard.html",
+        **build_therapist_dashboard_context(therapist, is_admin_preview=True),
+    )
+
+
+@admin_bp.route("/staff/<int:therapist_id>/profile")
+@login_required
+@role_required("admin")
+def therapist_profile(therapist_id: int):
+    """Podgląd profilu wybranego terapeuty dostępny dla administratora (tylko do odczytu)."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        flash("Nie znaleziono wybranego terapeuty.", "warning")
+        return redirect(url_for("admin.manage_staff"))
+
+    ensure_therapist_wallet_ready(therapist.therapist_id)
+    now = datetime.now()
+
+    upcoming_count = db.session.scalar(
+        db.select(db.func.count(Reservation.reservation_id))
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist.therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+            Reservation.end_at >= now,
+        )
+    ) or 0
+
+    completed_count = db.session.scalar(
+        db.select(db.func.count(Reservation.reservation_id))
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist.therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+            Reservation.end_at < now,
+        )
+    ) or 0
+
+    active_schedules_count = db.session.scalar(
+        db.select(db.func.count(Schedule.schedule_id)).where(
+            Schedule.therapist_id == therapist.therapist_id,
+            Schedule.is_active.is_(True),
+            Schedule.end_at >= now,
+        )
+    ) or 0
+
+    active_specializations = [
+        {
+            "name": link.specialization.name,
+            "price": f"{Decimal(link.price):.2f} PLN",
+        }
+        for link in therapist.therapist_specializations
+        if link.is_active and link.specialization and link.specialization.is_active
+    ]
+
+    transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+
+    return render_template(
+        "admin/therapist_profile.html",
+        therapist=therapist,
+        user=therapist.user,
+        wallet_balance=f"{Decimal(therapist.balance):.2f}",
+        active_specializations=active_specializations,
+        transactions=transactions,
+        stats={
+            "upcoming_visits": upcoming_count,
+            "completed_visits": completed_count,
+            "active_schedules": active_schedules_count,
+        },
+    )
+
+
 @admin_bp.route("/staff/add", methods=["GET", "POST"])
 @login_required
 @role_required("admin")
 def add_therapist():
-    """
-    Dwuetapowe dodawanie terapeuty:
-    - Etap 1: Imię i nazwisko -> sprawdzenie w bazie:
-      * Jeśli istnieje nieaktywny (is_active=0) -> reaktywacja i koniec procesu.
-      * Jeśli nie istnieje (lub admin potwierdzi utworzenie nowego) -> Etap 2.
-    - Etap 2: Wybór specjalizacji, login i hasło -> atomowe utworzenie konta i profilu.
-    """
+    """Dwuetapowe dodawanie lub reaktywacja terapeuty."""
     step = request.form.get("wizard_step", "1")
     step1_form = AddTherapistStep1Form()
     step2_form = AddTherapistStep2Form()
@@ -121,7 +205,6 @@ def add_therapist():
             inactive_match = lookup["inactive_therapist"]
             active_match = lookup["active_therapist"]
 
-            # Przypadek 1: istnieje nieaktywny terapeuta -> reaktywujemy istniejący rekord
             if inactive_match is not None and not force_new:
                 try:
                     ok, message = reactivate_therapist(inactive_match.therapist_id)
@@ -132,7 +215,6 @@ def add_therapist():
                     flash("Wystąpił błąd podczas reaktywacji konta terapeuty.", "danger")
                     return redirect(url_for("admin.manage_staff"))
 
-            # Ostrzeżenie, jeśli istnieje już aktywny terapeuta o tym samym imieniu i nazwisku
             if active_match is not None and not force_new:
                 active_duplicate_warning = active_match
                 return render_template(
@@ -143,7 +225,6 @@ def add_therapist():
                     active_duplicate_warning=active_duplicate_warning,
                 )
 
-            # Przypadek 2: przejście do Etapu 2 (tworzenie konta pracownika)
             step2_form.first_name.data = first_name
             step2_form.last_name.data = last_name
             step2_form.login_identifier.data = f"{first_name.lower()}.{last_name.lower()}@klinika.pl"
@@ -208,58 +289,13 @@ def deactivate_therapist_route(therapist_id: int):
 
 
 # ==============================================================================
-# 3. SZCZEGÓŁY TERAPEUTY, GRAFIK PRACY ORAZ ODWOŁYWANIE WIZYT PRZEZ ADMINA
+# 3. GRAFIK, ODWOŁYWANIE WIZYT I ROZLICZENIA Z POZIOMU PODGLĄDU TERAPEUTY
 # ==============================================================================
-@admin_bp.route("/staff/<int:therapist_id>")
-@login_required
-@role_required("admin")
-def therapist_details(therapist_id: int):
-    """
-    Okno szczegółów terapeuty z dwiema zakładkami:
-    - 'visits': Nadchodzące wizyty (najbliższe 7 dni od dzisiaj)
-    - 'schedule': Grafik (interaktywny kalendarz + zarządzanie dniami/wizytami)
-    """
-    therapist = get_therapist_by_id(therapist_id)
-    if therapist is None:
-        flash("Nie znaleziono aktywnego terapeuty.", "warning")
-        return redirect(url_for("admin.manage_staff"))
-
-    active_tab = request.args.get("tab", "visits")
-    if active_tab not in ("visits", "schedule"):
-        active_tab = "visits"
-
-    today = date.today()
-    year = request.args.get("year", default=today.year, type=int)
-    month = request.args.get("month", default=today.month, type=int)
-    if not (1 <= month <= 12):
-        month = today.month
-
-    selected_day = request.args.get("day", default=None, type=str)
-
-    upcoming_week = get_upcoming_week_grouped(therapist_id)
-    calendar_data = build_therapist_month_calendar(
-        therapist=therapist,
-        year=year,
-        month=month,
-        selected_day_str=selected_day,
-    )
-
-    return render_template(
-        "admin/therapist_details.html",
-        therapist=therapist,
-        active_tab=active_tab,
-        upcoming_week=upcoming_week,
-        calendar_data=calendar_data,
-        schedule_rules=CLINIC_SCHEDULE_TABLE,
-        specializations_table=SPECIALIZATIONS_TABLE,
-    )
-
-
 @admin_bp.route("/staff/<int:therapist_id>/schedule/manage", methods=["GET", "POST"])
 @login_required
 @role_required("admin")
 def manage_therapist_schedule(therapist_id: int):
-    """Interaktywny kalendarz wyboru wielu dni pracy i godzin z blokadą minionych godzin dziś."""
+    """Interaktywny kalendarz wyboru dni i godzin pracy terapeuty."""
     therapist = get_therapist_by_id(therapist_id)
     if therapist is None:
         flash("Nie znaleziono aktywnego terapeuty.", "warning")
@@ -349,7 +385,7 @@ def manage_therapist_schedule(therapist_id: int):
 @login_required
 @role_required("admin")
 def cancel_therapist_day_route(therapist_id: int):
-    """Odwołuje cały dzień pracy terapeuty (wraz ze zwrotem środków pacjentom)."""
+    """Odwołuje cały dzień pracy terapeuty wraz ze zwrotem środków pacjentom."""
     day_str = request.form.get("work_date", "")
     try:
         work_date = date.fromisoformat(day_str)
@@ -377,7 +413,7 @@ def cancel_therapist_day_route(therapist_id: int):
 @login_required
 @role_required("admin")
 def cancel_therapist_reservation_route(therapist_id: int, reservation_id: int):
-    """Odwołuje pojedynczą wizytę z poziomu grafiku lub zakładki nadchodzących wizyt."""
+    """Odwołuje pojedynczą wizytę."""
     return_tab = request.form.get("return_tab", "schedule")
     day_str = request.form.get("work_date", "")
 
@@ -414,14 +450,31 @@ def cancel_therapist_reservation_route(therapist_id: int, reservation_id: int):
     )
 
 
+@admin_bp.route("/staff/<int:therapist_id>/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
+@login_required
+@role_required("admin")
+def settle_therapist_onsite_route(therapist_id: int, reservation_id: int):
+    """Potwierdza uregulowanie płatności na miejscu z poziomu podglądu panelu terapeuty."""
+    try:
+        ok, msg = settle_on_site_payment(therapist_id, reservation_id)
+        flash(msg, "success" if ok else "danger")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd podczas rozliczania płatności na miejscu.", "danger")
+
+    return redirect(
+        url_for("admin.therapist_details", therapist_id=therapist_id, tab="completed")
+    )
+
+
 # ==============================================================================
-# 4. NARZĘDZIE TESTOWE SALD (DODAWANIE / ODEJMOWANIE ŚRODKÓW PRZEZ ADMINA)
+# 4. NARZĘDZIE TESTOWE SALD
 # ==============================================================================
 @admin_bp.route("/balance-tester", methods=["GET", "POST"])
 @login_required
 @role_required("admin")
 def balance_tester():
-    """Pozwala administratorowi ręcznie dodawać i odejmować środki z sald pacjentów i terapeutów."""
+    """Narzędzie testowe administratora do dodawania i odejmowania środków z sald."""
     patients = list(
         db.session.scalars(
             db.select(Patient)

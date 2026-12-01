@@ -15,13 +15,12 @@ from app.web.services.payment_service import (
     settle_on_site_payment,
 )
 from app.web.services.schedule_service import (
+    build_therapist_dashboard_context,
     build_therapist_month_calendar,
     cancel_single_reservation,
     cancel_therapist_day,
     get_hour_choices,
-    get_therapist_completed_visits,
     get_today_schedule_constraints,
-    get_upcoming_week_grouped,
     save_therapist_schedule_for_days,
 )
 from app.web.services.staff_service import get_therapist_by_id
@@ -40,11 +39,32 @@ def _get_logged_in_therapist():
 @role_required("therapist")
 def dashboard():
     """
-    Główny panel terapeuty (zbliżony układem do widoku pracownika u administratora):
-    - zakładka 'visits': nadchodzące wizyty (7 dni) z opcją odwołania (pełny zwrot pacjentowi)
-    - zakładka 'completed': zakończone wizyty + rozliczanie płatności na miejscu
-    - zakładka 'schedule': interaktywny kalendarz grafiku i zarządzanie dniami
-    - zakładka 'wallet': wirtualne saldo terapeuty i historia transakcji
+    Główny panel terapeuty:
+    - 'visits': nadchodzące wizyty (7 dni) z opcją odwołania (pełny zwrot pacjentowi)
+    - 'completed': zakończone wizyty + rozliczanie płatności na miejscu
+    - 'schedule': interaktywny kalendarz grafiku i zarządzanie dniami
+    - 'wallet': wirtualne saldo terapeuty i historia transakcji
+    """
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        flash("Nie znaleziono aktywnego profilu terapeuty.", "danger")
+        return redirect(url_for("auth.login"))
+
+    return render_template(
+        "therapist/dashboard.html",
+        **build_therapist_dashboard_context(therapist, is_admin_preview=False),
+    )
+
+
+@therapist_bp.route("/profile", methods=["GET", "POST"])
+@login_required
+@role_required("therapist")
+def profile():
+    """
+    Profil terapeuty (analogiczny do profilu pacjenta):
+    - Imię i nazwisko (edytowalne samodzielnie przez terapeutę)
+    - Login / e-mail konta, numer licencji PWZ, specjalizacje i saldo (tylko do odczytu)
+    - Historia transakcji związanych z wizytami
     """
     therapist = _get_logged_in_therapist()
     if therapist is None:
@@ -53,37 +73,49 @@ def dashboard():
 
     ensure_therapist_wallet_ready(therapist.therapist_id)
 
-    active_tab = request.args.get("tab", "visits")
-    if active_tab not in {"visits", "completed", "schedule", "wallet"}:
-        active_tab = "visits"
+    if request.method == "POST":
+        raw_first = request.form.get("first_name", "").strip()
+        raw_last = request.form.get("last_name", "").strip()
 
-    today = date.today()
-    year = request.args.get("year", default=today.year, type=int)
-    month = request.args.get("month", default=today.month, type=int)
-    if not (1 <= month <= 12):
-        month = today.month
-    selected_day = request.args.get("day", default=None, type=str)
+        if not raw_first or not raw_last:
+            flash("Imię oraz nazwisko terapeuty nie mogą być puste.", "danger")
+            return redirect(url_for("therapist.profile", edit="1"))
 
-    upcoming_week = get_upcoming_week_grouped(therapist.therapist_id)
-    completed_visits = get_therapist_completed_visits(therapist.therapist_id)
-    calendar_data = build_therapist_month_calendar(
-        therapist=therapist,
-        year=year,
-        month=month,
-        selected_day_str=selected_day,
-    )
-    wallet_transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+        if len(raw_first) > 100 or len(raw_last) > 100:
+            flash("Imię i nazwisko mogą zawierać maksymalnie 100 znaków.", "danger")
+            return redirect(url_for("therapist.profile", edit="1"))
+
+        try:
+            therapist.user.first_name = raw_first
+            therapist.user.last_name = raw_last
+            db.session.commit()
+            flash("Zapisano zmiany w danych profilu terapeuty.", "success")
+            return redirect(url_for("therapist.profile"))
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash("Wystąpił błąd bazy danych podczas zapisywania zmian.", "danger")
+            return redirect(url_for("therapist.profile", edit="1"))
+
+    active_specializations = [
+        {
+            "name": link.specialization.name,
+            "price": f"{Decimal(link.price):.2f} PLN",
+        }
+        for link in therapist.therapist_specializations
+        if link.is_active and link.specialization and link.specialization.is_active
+    ]
+
+    transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+    start_in_edit_mode = request.args.get("edit") == "1"
 
     return render_template(
-        "therapist/dashboard.html",
+        "therapist/profile.html",
         therapist=therapist,
-        active_tab=active_tab,
-        upcoming_week=upcoming_week,
-        completed_visits=completed_visits,
-        calendar_data=calendar_data,
-        schedule_rules=CLINIC_SCHEDULE_TABLE,
+        user=therapist.user,
         wallet_balance=f"{Decimal(therapist.balance):.2f}",
-        wallet_transactions=wallet_transactions,
+        active_specializations=active_specializations,
+        transactions=transactions,
+        start_in_edit_mode=start_in_edit_mode,
     )
 
 

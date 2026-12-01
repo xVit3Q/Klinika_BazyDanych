@@ -704,3 +704,41 @@ def get_therapist_completed_visits(therapist_id: int, limit: int = 40) -> list[d
             }
         )
     return result
+def build_therapist_dashboard_context(therapist, is_admin_preview: bool = False) -> dict:
+    """Buduje kompletny słownik danych dla wspólnego widoku therapist/dashboard.html."""
+    from decimal import Decimal
+    from flask import request
+    from app.web.services.payment_service import (
+        ensure_therapist_wallet_ready,
+        get_therapist_wallet_transactions,
+    )
+
+    ensure_therapist_wallet_ready(therapist.therapist_id)
+
+    active_tab = request.args.get("tab", "visits")
+    if active_tab not in {"visits", "completed", "schedule", "wallet"}:
+        active_tab = "visits"
+
+    today = date.today()
+    year = request.args.get("year", default=today.year, type=int)
+    month = request.args.get("month", default=today.month, type=int)
+    if not (1 <= month <= 12):
+        month = today.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    return {
+        "therapist": therapist,
+        "active_tab": active_tab,
+        "upcoming_week": get_upcoming_week_grouped(therapist.therapist_id),
+        "completed_visits": get_therapist_completed_visits(therapist.therapist_id),
+        "calendar_data": build_therapist_month_calendar(
+            therapist=therapist,
+            year=year,
+            month=month,
+            selected_day_str=selected_day,
+        ),
+        "schedule_rules": CLINIC_SCHEDULE_TABLE,
+        "wallet_balance": f"{Decimal(therapist.balance):.2f}",
+        "wallet_transactions": get_therapist_wallet_transactions(therapist.therapist_id),
+        "is_admin_preview": is_admin_preview,
+    }

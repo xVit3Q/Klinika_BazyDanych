@@ -21,22 +21,37 @@
         {% set brand_url = url_for('auth.login') %}
     {% endif %}
 
+    {% set is_admin_in_patient_view = current_user.is_authenticated and current_user.is_admin and request.endpoint and request.endpoint.startswith('patient.') %}
+
     <header class="navbar">
         <div class="navbar-inner">
-            {# LEWA STRONA PASKA: NAWIGACJA ROLI #}
+            {# LEWA STRONA PASKA: SZYBKA NAWIGACJA #}
             <nav class="navbar-left">
                 {% if current_user.is_authenticated %}
                     {% if current_user.is_admin %}
-                        <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
-                        <a href="{{ url_for('admin.manage_staff') }}">Zarządzaj pracownikami</a>
-                        <a href="{{ url_for('admin.balance_tester') }}">Test sald</a>
-                        <a href="{{ url_for('patient.book_select') }}">Podgląd zapisów</a>
+                        {% if request.endpoint != 'admin.dashboard' %}
+                            <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
+                        {% endif %}
+                        {% if request.endpoint != 'admin.manage_staff' %}
+                            <a href="{{ url_for('admin.manage_staff') }}">Zarządzaj pracownikami</a>
+                        {% endif %}
+                        {% if request.endpoint != 'admin.balance_tester' %}
+                            <a href="{{ url_for('admin.balance_tester') }}">Test sald</a>
+                        {% endif %}
+                        {% if not is_admin_in_patient_view %}
+                            <a href="{{ url_for('patient.dashboard') }}">Podgląd panelu pacjenta</a>
+                        {% endif %}
                     {% elif current_user.is_therapist %}
-                        <a href="{{ url_for('therapist.dashboard', tab='visits') }}">Panel terapeuty</a>
-                        <a href="{{ url_for('therapist.dashboard', tab='schedule') }}">Mój grafik</a>
+                        {% if request.endpoint != 'therapist.dashboard' %}
+                            <a href="{{ url_for('therapist.dashboard', tab='visits') }}">Nadchodzące wizyty</a>
+                            <a href="{{ url_for('therapist.dashboard', tab='completed') }}">Zakończone wizyty</a>
+                            <a href="{{ url_for('therapist.dashboard', tab='schedule') }}">Mój grafik</a>
+                        {% endif %}
                     {% elif current_user.is_patient %}
-                        <a href="{{ url_for('patient.dashboard') }}">Nadchodzące wizyty</a>
-                        <a href="{{ url_for('patient.book_select') }}">Zapisy</a>
+                        {% if request.endpoint not in ['patient.dashboard', 'patient.book_select', 'patient.book_calendar', 'patient.payment_page'] %}
+                            <a href="{{ url_for('patient.dashboard') }}">Nadchodzące wizyty</a>
+                            <a href="{{ url_for('patient.book_select') }}">Zapisy</a>
+                        {% endif %}
                     {% endif %}
                 {% endif %}
             </nav>
@@ -46,7 +61,7 @@
                 <a class="brand" href="{{ brand_url }}">KlinikaMed — System Rezerwacji</a>
             </div>
 
-            {# PRAWA STRONA PASKA: OD PRAWEJ [WYLOGUJ] <- [PROFIL] <- [IMIĘ NAZWISKO] <- [SALDO] #}
+            {# PRAWA STRONA PASKA: SALDO | IMIĘ NAZWISKO | PROFIL | WYLOGUJ #}
             <div class="navbar-right">
                 {% if current_user.is_authenticated %}
                     {% if current_user.is_patient %}
@@ -59,11 +74,35 @@
                         <a href="{{ url_for('patient.profile') }}" class="nav-profile-btn">Profil</a>
                     {% elif current_user.is_therapist %}
                         {% if header_therapist_balance is not none %}
-                            <a href="{{ url_for('therapist.dashboard', tab='wallet') }}" class="nav-wallet-pill">
+                            <a href="{{ url_for('therapist.dashboard', tab='wallet') }}"
+                               class="nav-wallet-pill"
+                               title="Przejdź do historii salda">
                                 Saldo: {{ header_therapist_balance }} PLN
                             </a>
                         {% endif %}
                         <span class="nav-user-name">{{ current_user.full_name }}</span>
+                        <a href="{{ url_for('therapist.profile') }}" class="nav-profile-btn">Profil</a>
+                    {% elif is_admin_in_patient_view %}
+                        {% if patient is defined and patient is not none %}
+                            <span class="nav-wallet-pill" title="Saldo podglądanego pacjenta">
+                                Saldo: {{ '%.2f'|format(patient.balance) }} PLN
+                            </span>
+                            <span class="nav-user-name">{{ patient.user.full_name }}</span>
+                        {% else %}
+                            <span class="nav-user-name">Podgląd pacjenta</span>
+                        {% endif %}
+                        <a href="{{ url_for('patient.profile') }}" class="nav-profile-btn">Profil</a>
+                    {% elif current_user.is_admin and therapist is defined and therapist is not none %}
+                        <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='wallet') }}"
+                           class="nav-wallet-pill"
+                           title="Saldo podglądanego terapeuty">
+                            Saldo: {{ '%.2f'|format(therapist.balance) }} PLN
+                        </a>
+                        <span class="nav-user-name">{{ therapist.user.full_name }}</span>
+                        <a href="{{ url_for('admin.therapist_profile', therapist_id=therapist.therapist_id) }}"
+                           class="nav-profile-btn">
+                            Profil
+                        </a>
                     {% else %}
                         <span class="nav-user-name">{{ current_user.full_name }}</span>
                     {% endif %}

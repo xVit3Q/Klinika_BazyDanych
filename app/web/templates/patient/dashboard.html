@@ -3,17 +3,31 @@
 {% block title %}Nadchodzące wizyty — Panel pacjenta{% endblock %}
 
 {% block content %}
-<section class="card">
-    <div class="section-header">
-        <div>
-            <h1>Panel pacjenta</h1>
-            <p class="subtitle" style="margin-bottom: 0;">
-                Zarządzaj swoimi nadchodzącymi wizytami lub umów nowy termin konsultacji.
-            </p>
+{% if current_user.is_admin %}
+    <div class="alert alert-info section-header">
+        <span>
+            Tryb podglądu administratora — przeglądasz panel pacjenta
+            {% if patient is defined and patient is not none %}
+                <strong>{{ patient.user.full_name }}</strong>
+            {% endif %}.
+        </span>
+        <div class="action-buttons">
+            <a href="{{ url_for('patient.profile') }}" class="btn-primary btn-sm" style="width: auto;">
+                Podgląd profilu pacjenta
+            </a>
+            <a href="{{ url_for('admin.dashboard') }}" class="btn-secondary btn-sm">
+                &larr; Panel administratora
+            </a>
         </div>
-        <a href="{{ url_for('patient.profile') }}" class="btn-secondary btn-inline">
-            Profil i historia płatności
-        </a>
+    </div>
+{% endif %}
+
+<section class="card">
+    <div>
+        <h1>Panel pacjenta</h1>
+        <p class="subtitle" style="margin-bottom: 0;">
+            Zarządzaj swoimi nadchodzącymi wizytami lub umów nowy termin konsultacji.
+        </p>
     </div>
 
     <div class="tabs-bar">
@@ -193,9 +207,7 @@
 </section>
 {% endif %}
 
-{# ============================================================================
-   OKNO POTWIERDZENIA ODWOŁANIA WIZYTY PRZEZ PACJENTA (ZASADY ZWROTU 24H)
-   ============================================================================ #}
+{# OKNO POTWIERDZENIA ODWOŁANIA WIZYTY PRZEZ PACJENTA #}
 <div id="cancelVisitModalOverlay" class="modal-overlay" hidden>
     <div class="modal-box modal-box-wide" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">
         <div class="modal-top-bar">
@@ -224,7 +236,6 @@
 
 <script>
 document.addEventListener("DOMContentLoaded", function () {
-    // Odliczanie blokad PENDING
     const badges = document.querySelectorAll(".hold-countdown-badge");
     function formatMMSS(totalSec) {
         const mins = Math.floor(totalSec / 60);
@@ -245,7 +256,6 @@ document.addEventListener("DOMContentLoaded", function () {
         }, 1000);
     });
 
-    // Okno potwierdzenia anulowania potwierdzonej wizyty (zasada 24h)
     const modalOverlay = document.getElementById("cancelVisitModalOverlay");
     const cancelForm = document.getElementById("cancelVisitForm");
     const titleEl = document.getElementById("cancelModalVisitTitle");

@@ -3,15 +3,26 @@
 {% block title %}Profil pacjenta — KlinikaMed{% endblock %}
 
 {% block content %}
+{% if current_user.is_admin %}
+    <div class="alert alert-info section-header">
+        <span>
+            Tryb podglądu administratora — przeglądasz profil pacjenta <strong>{{ user.full_name }}</strong> (tylko do odczytu).
+        </span>
+        <a href="{{ url_for('admin.dashboard') }}" class="btn-secondary btn-sm">
+            &larr; Panel administratora
+        </a>
+    </div>
+{% endif %}
+
 {# ============================================================================
-   SEKCJA 1: DANE PROFILOWE PACJENTA Z PRZEŁĄCZANIEM PODGLĄD <-> EDYCJA
+   SEKCJA 1: DANE PROFILOWE PACJENTA (TRYB PODGLĄDU <-> TRYB EDYCJI)
    ============================================================================ #}
 <section class="card">
     <div class="section-header" style="margin-bottom: 1rem;">
         <div>
-            <h1>Profil pacjenta</h1>
+            <h1>Profil pacjenta — {{ user.full_name }}</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Twoje dane kontaktowe, aktualne saldo konta oraz historia płatności i zwrotów.
+                Dane kontaktowe, aktualne saldo konta oraz historia płatności i zwrotów.
             </p>
         </div>
 
@@ -23,7 +34,7 @@
     <form id="patientProfileForm"
           method="POST"
           action="{{ url_for('patient.profile') }}"
-          data-start-edit="{{ '1' if start_in_edit_mode else '0' }}">
+          data-start-edit="{{ '1' if start_in_edit_mode and not current_user.is_admin else '0' }}">
         {% if csrf_token is defined %}
             <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
         {% endif %}
@@ -49,15 +60,17 @@
                     {{ patient.phone_number if patient.phone_number else 'Nie podano' }}
                 </div>
 
-                <input type="text"
-                       id="phoneInput"
-                       name="phone_number"
-                       class="form-control"
-                       maxlength="20"
-                       placeholder="np. +48 500 600 700"
-                       value="{{ patient.phone_number or '' }}"
-                       data-original="{{ patient.phone_number or '' }}"
-                       hidden>
+                {% if not current_user.is_admin %}
+                    <input type="text"
+                           id="phoneInput"
+                           name="phone_number"
+                           class="form-control"
+                           maxlength="20"
+                           placeholder="np. +48 500 600 700"
+                           value="{{ patient.phone_number or '' }}"
+                           data-original="{{ patient.phone_number or '' }}"
+                           hidden>
+                {% endif %}
             </div>
 
             {# Pole 4: Data urodzenia #}
@@ -68,27 +81,28 @@
                     {{ patient.birth_date.strftime('%d.%m.%Y') if patient.birth_date else 'Nie podano' }}
                 </div>
 
-                <input type="date"
-                       id="birthDateInput"
-                       name="birth_date"
-                       class="form-control"
-                       value="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
-                       data-original="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
-                       hidden>
+                {% if not current_user.is_admin %}
+                    <input type="date"
+                           id="birthDateInput"
+                           name="birth_date"
+                           class="form-control"
+                           value="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
+                           data-original="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
+                           hidden>
+                {% endif %}
             </div>
         </div>
 
-        <div class="profile-actions-bar">
-            <button type="button" id="toggleEditModeBtn" class="btn-primary btn-inline">
-                Zmień dane
-            </button>
-            <button type="submit" id="saveProfileBtn" class="btn-primary btn-inline" hidden>
-                Zapisz zmiany
-            </button>
-            <button type="button" id="cancelEditModeBtn" class="btn-secondary btn-inline" hidden>
-                Anuluj
-            </button>
-        </div>
+        {% if not current_user.is_admin %}
+            <div class="profile-actions-bar">
+                <button type="button" id="primaryProfileActionBtn" class="btn-primary btn-inline">
+                    Zmień dane
+                </button>
+                <button type="button" id="cancelEditModeBtn" class="btn-secondary btn-inline" hidden>
+                    Anuluj
+                </button>
+            </div>
+        {% endif %}
     </form>
 </section>
 
@@ -140,20 +154,17 @@
             </tbody>
         </table>
     {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji na Twoim koncie.</p>
+        <p class="text-muted">Brak zarejestrowanych operacji na koncie.</p>
     {% endif %}
 </section>
 
-{# ============================================================================
-   CZYSTY SKRYPT JS (BEZ SKŁADNI JINJA2 WEWNĄTRZ TAGU SCRIPT)
-   ============================================================================ #}
+{% if not current_user.is_admin %}
 <script>
 document.addEventListener("DOMContentLoaded", function () {
     const profileForm = document.getElementById("patientProfileForm");
     const startInEditMode = Boolean(profileForm && profileForm.dataset.startEdit === "1");
 
-    const toggleBtn = document.getElementById("toggleEditModeBtn");
-    const saveBtn = document.getElementById("saveProfileBtn");
+    const primaryBtn = document.getElementById("primaryProfileActionBtn");
     const cancelBtn = document.getElementById("cancelEditModeBtn");
 
     const phoneView = document.getElementById("phoneViewText");
@@ -161,19 +172,22 @@ document.addEventListener("DOMContentLoaded", function () {
     const birthView = document.getElementById("birthDateViewText");
     const birthInput = document.getElementById("birthDateInput");
 
+    let isEditing = false;
+
     function enterEditMode() {
+        isEditing = true;
         phoneView.hidden = true;
         birthView.hidden = true;
         phoneInput.hidden = false;
         birthInput.hidden = false;
 
-        toggleBtn.hidden = true;
-        saveBtn.hidden = false;
+        primaryBtn.textContent = "Zapisz zmiany";
         cancelBtn.hidden = false;
         phoneInput.focus();
     }
 
     function exitEditModeWithoutSaving() {
+        isEditing = false;
         phoneInput.value = phoneInput.dataset.original || "";
         birthInput.value = birthInput.dataset.original || "";
 
@@ -182,12 +196,18 @@ document.addEventListener("DOMContentLoaded", function () {
         phoneView.hidden = false;
         birthView.hidden = false;
 
-        saveBtn.hidden = true;
+        primaryBtn.textContent = "Zmień dane";
         cancelBtn.hidden = true;
-        toggleBtn.hidden = false;
     }
 
-    toggleBtn.addEventListener("click", enterEditMode);
+    primaryBtn.addEventListener("click", function () {
+        if (!isEditing) {
+            enterEditMode();
+        } else {
+            profileForm.submit();
+        }
+    });
+
     cancelBtn.addEventListener("click", exitEditModeWithoutSaving);
 
     if (startInEditMode) {
@@ -195,4 +215,5 @@ document.addEventListener("DOMContentLoaded", function () {
     }
 });
 </script>
+{% endif %}
 {% endblock %}
