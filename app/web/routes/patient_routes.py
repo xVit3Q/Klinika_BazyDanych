@@ -128,10 +128,9 @@ def book_select():
         patient=patient,
         specializations=specializations,
         selected_specialization=selected_specialization,
-        therapists=therapists_for_spec,
+        therapists_list=therapists_for_spec,
         specializations_table=SPECIALIZATIONS_TABLE,
     )
-
 
 # ==============================================================================
 # 3. ZAPISY NA WIZYTĘ — KALENDARZ DOSTĘPNYCH GODZIN I UTWORZENIE BLOKADY

@@ -92,30 +92,34 @@
 {# ============================================================================
    ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — ZWIJANE / ROZWIJANE DNI)
    ============================================================================ #}
+{# ============================================================================
+   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — ZWIJANE / ROZWIJANE DNI Z WIZYTAMI)
+   ============================================================================ #}
 {% if active_tab == 'visits' %}
 <section class="card">
     <h2 style="margin-bottom: 1rem;">Nadchodzące wizyty</h2>
 
-    <div class="week-days-list">
-        {% for day_block in upcoming_week %}
-            <details class="week-day-block">
-                <summary class="week-day-header week-day-summary">
-                    <div class="week-day-title-group">
-                        <span>{{ day_block.header_label }}</span>
-                        {% if day_block.is_today %}
-                            <span class="today-pill">Dzisiaj</span>
-                        {% endif %}
-                    </div>
+    {% set days_with_visits = upcoming_week | selectattr('visits_count', 'gt', 0) | list %}
+    {% if days_with_visits %}
+        <div class="week-days-list">
+            {% for day_block in days_with_visits %}
+                <details class="week-day-block">
+                    <summary class="week-day-header week-day-summary">
+                        <div class="week-day-title-group">
+                            <span>{{ day_block.header_label }}</span>
+                            {% if day_block.is_today %}
+                                <span class="today-pill">Dzisiaj</span>
+                            {% endif %}
+                        </div>
 
-                    <div class="week-day-meta-group">
-                        <span class="week-day-count-pill {% if day_block.visits_count > 0 %}count-has-visits{% endif %}">
-                            {{ day_block.visits_count_label }}
-                        </span>
-                        <span class="week-day-toggle-hint"></span>
-                    </div>
-                </summary>
+                        <div class="week-day-meta-group">
+                            <span class="week-day-count-pill count-has-visits">
+                                {{ day_block.visits_count_label }}
+                            </span>
+                            <span class="week-day-toggle-hint"></span>
+                        </div>
+                    </summary>
 
-                {% if day_block.visits %}
                     <table class="data-table" style="margin-top: 0;">
                         <thead>
                             <tr>
@@ -163,12 +167,12 @@
                             {% endfor %}
                         </tbody>
                     </table>
-                {% else %}
-                    <div class="week-day-empty">Brak zaplanowanych wizyt w tym dniu.</div>
-                {% endif %}
-            </details>
-        {% endfor %}
-    </div>
+                </details>
+            {% endfor %}
+        </div>
+    {% else %}
+        <p class="text-muted">Brak zaplanowanych wizyt w najbliższych 14 dniach.</p>
+    {% endif %}
 </section>
 
 {# ============================================================================
