@@ -1136,3 +1136,165 @@ h1, h2, h3 {
     background-color: var(--danger-bg);
     color: var(--danger-text);
 }
+/* ============================================================================
+   MINI-PROFIL I STAŁE SALDO W PRAWYM GÓRNYM ROGU + WIDOK PROFILU PACJENTA
+   ============================================================================ */
+.nav-wallet-pill {
+    display: inline-block;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #ffffff;
+    padding: 0.3rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.88rem;
+    font-weight: 700;
+    margin-left: 0.85rem;
+}
+
+.nav-profile-btn {
+    display: inline-block;
+    background-color: #ffffff;
+    color: var(--primary) !important;
+    padding: 0.32rem 0.75rem;
+    border-radius: 5px;
+    font-weight: 700;
+    margin-left: 0.55rem !important;
+}
+
+.nav-profile-btn:hover {
+    background-color: #eef4fa;
+    text-decoration: none !important;
+}
+
+.profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.profile-field-box {
+    background-color: #f9fafb;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.85rem 1rem;
+}
+
+.profile-field-label {
+    display: block;
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--muted);
+    margin-bottom: 0.3rem;
+}
+
+.profile-field-readonly,
+.profile-field-value {
+    font-size: 1.02rem;
+    font-weight: 600;
+    color: var(--text);
+}
+
+.profile-field-readonly {
+    color: var(--muted);
+}
+
+.profile-field-balance {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.profile-actions-bar {
+    display: flex;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.row-failed-tx {
+    background-color: #fef2f2;
+}
+/* ============================================================================
+   UKŁAD GÓRNEGO PASKA NAWIGACJI (LEWO: LINKI | ŚRODEK: TYTUŁ | PRAWO: PROFIL)
+   ============================================================================ */
+.navbar-inner {
+    width: 100%;
+    max-width: 1400px;
+    margin: 0 auto;
+    padding: 0.75rem 1.5rem;
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 1rem;
+}
+
+.navbar-left {
+    display: flex;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 1.1rem;
+    flex-wrap: wrap;
+}
+
+.navbar-left a {
+    color: #ffffff;
+    text-decoration: none;
+    font-weight: 500;
+    margin-left: 0;
+}
+
+.navbar-left a:hover {
+    text-decoration: underline;
+}
+
+.navbar-center {
+    justify-self: center;
+    text-align: center;
+}
+
+.navbar-right {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 0.65rem;
+    flex-wrap: wrap;
+}
+
+.navbar-right a {
+    color: #ffffff;
+    text-decoration: none;
+    margin-left: 0;
+}
+
+.nav-wallet-pill {
+    display: inline-block;
+    background-color: rgba(255, 255, 255, 0.16);
+    border: 1px solid rgba(255, 255, 255, 0.35);
+    color: #ffffff;
+    padding: 0.28rem 0.7rem;
+    border-radius: 999px;
+    font-size: 0.86rem;
+    font-weight: 700;
+}
+
+.nav-user-name {
+    color: #ffffff;
+    font-weight: 600;
+    font-size: 0.92rem;
+    padding: 0 0.2rem;
+}
+
+.nav-profile-btn {
+    display: inline-block;
+    background-color: #ffffff;
+    color: var(--primary) !important;
+    padding: 0.3rem 0.75rem;
+    border-radius: 5px;
+    font-weight: 700;
+    font-size: 0.9rem;
+}
+
+.nav-profile-btn:hover {
+    background-color: #eef4fa;
+    text-decoration: none !important;
+}

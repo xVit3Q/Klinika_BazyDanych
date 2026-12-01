@@ -14,9 +14,10 @@ def _redirect_for_user(user: User):
     """Kieruje zalogowanego użytkownika do właściwego panelu na podstawie jego roli."""
     if user.is_admin:
         return redirect(url_for("admin.dashboard"))
-    if user.is_patient:
-        return redirect(url_for("patient.dashboard"))
-    return redirect(url_for("main.index"))
+    if user.is_therapist:
+        return redirect(url_for("therapist.dashboard"))
+    return redirect(url_for("patient.dashboard"))
+
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])

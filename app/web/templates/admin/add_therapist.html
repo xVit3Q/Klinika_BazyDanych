@@ -3,52 +3,146 @@
 {% block title %}Dodaj terapeutę — Panel administratora{% endblock %}
 
 {% block content %}
-<section class="card form-card">
-    <h1>Dodaj terapeutę</h1>
-    <p class="subtitle">Wpisz dane terapeuty oraz zaznacz jego specjalizacje z listy.</p>
-
-    <form method="POST" novalidate>
-        {{ form.hidden_tag() }}
-
-        <div class="form-group">
-            {{ form.first_name.label }}
-            {{ form.first_name(class="form-control", placeholder="np. Anna") }}
-            {% for error in form.first_name.errors %}
-                <span class="field-error">{{ error }}</span>
-            {% endfor %}
+<section class="card" style="max-width: 720px; margin: 0 auto;">
+    {# Nagłówek kreatora z oznaczeniem aktualnego etapu (Etap 1 lub Etap 2) #}
+    <div class="section-header">
+        <div>
+            <h1>Dodaj terapeutę (Etap {{ wizard_step }} z 2)</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                {% if wizard_step == 1 %}
+                    Podaj imię i nazwisko, aby sprawdzić, czy terapeuta istnieje już w bazie danych.
+                {% else %}
+                    Uzupełnij specjalizacje oraz dane logowania do nowego konta pracownika.
+                {% endif %}
+            </p>
         </div>
 
-        <div class="form-group">
-            {{ form.last_name.label }}
-            {{ form.last_name(class="form-control", placeholder="np. Nowak") }}
-            {% for error in form.last_name.errors %}
-                <span class="field-error">{{ error }}</span>
-            {% endfor %}
-        </div>
+        <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary btn-inline">
+            &larr; Wróć do pracowników
+        </a>
+    </div>
 
-        <div class="form-group">
-            {{ form.specializations.label }}
-            {% if form.specializations.choices %}
-                <div class="checkbox-box">
-                    {{ form.specializations(class="checkbox-list") }}
+    {# ========================================================================
+       OSTRZEŻENIE: ISTNIEJE JUŻ AKTYWNY TERAPEUTA O TYM SAMYM IMIENIU I NAZWISKU
+       ======================================================================== #}
+    {% if active_duplicate_warning %}
+        <div class="alert alert-warning" style="margin-bottom: 1.25rem;">
+            <strong>Uwaga:</strong> W bazie istnieje już aktywny terapeuta o imieniu i nazwisku
+            <strong>{{ active_duplicate_warning.user.full_name }}</strong>
+            (login: <code>{{ active_duplicate_warning.user.email }}</code>).
+            Jeśli chcesz utworzyć osobne konto dla drugiej osoby o tych samych danych, zatwierdź przejście dalej.
+
+            <form method="POST" action="{{ url_for('admin.add_therapist') }}" style="margin-top: 0.75rem;">
+                {{ step1_form.hidden_tag() }}
+                <input type="hidden" name="wizard_step" value="1">
+                <input type="hidden" name="force_new" value="1">
+                <input type="hidden" name="first_name" value="{{ step1_form.first_name.data }}">
+                <input type="hidden" name="last_name" value="{{ step1_form.last_name.data }}">
+
+                <button type="submit" class="btn-primary btn-sm" style="width: auto;">
+                    Kontynuuj tworzenie nowego konta (Etap 2) &rarr;
+                </button>
+            </form>
+        </div>
+    {% endif %}
+
+    {# ========================================================================
+       ETAP 1: IDENTYFIKACJA TERAPEUTY (IMIĘ I NAZWISKO)
+       - Jeśli istnieje nieaktywny rekord (is_active=0), backend reaktywuje go
+         i kończy proces bez tworzenia duplikatu.
+       - Jeśli rekord nie istnieje, formularz przechodzi do Etapu 2.
+       ======================================================================== #}
+    {% if wizard_step == 1 %}
+        <form method="POST" action="{{ url_for('admin.add_therapist') }}" novalidate>
+            {{ step1_form.hidden_tag() }}
+            <input type="hidden" name="wizard_step" value="1">
+
+            <div class="two-cols">
+                <div class="form-group">
+                    {{ step1_form.first_name.label }}
+                    {{ step1_form.first_name(class="form-control", placeholder="np. Anna") }}
+                    {% for err in step1_form.first_name.errors %}
+                        <span class="field-error">{{ err }}</span>
+                    {% endfor %}
                 </div>
-            {% else %}
-                <p class="text-muted">Brak zdefiniowanych specjalizacji w bazie danych.</p>
-            {% endif %}
-            {% for error in form.specializations.errors %}
-                <span class="field-error">{{ error }}</span>
-            {% endfor %}
+
+                <div class="form-group">
+                    {{ step1_form.last_name.label }}
+                    {{ step1_form.last_name(class="form-control", placeholder="np. Nowak") }}
+                    {% for err in step1_form.last_name.errors %}
+                        <span class="field-error">{{ err }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {{ step1_form.submit_step1(class="btn-primary") }}
+        </form>
+
+    {# ========================================================================
+       ETAP 2: TWORZENIE NOWEGO KONTA TERAPEUTY (USERS + THERAPISTS + SPECJALIZACJE)
+       ======================================================================== #}
+    {% else %}
+        <div class="alert alert-info" style="margin-bottom: 1rem;">
+            Tworzenie konta pracownika dla:
+            <strong>{{ step2_form.first_name.data }} {{ step2_form.last_name.data }}</strong>
+            (automatycznie zostanie wylosowane saldo początkowe z zakresu 400–10 000 PLN).
         </div>
 
-        <div class="form-group">
-            {{ form.submit(class="btn-primary") }}
-        </div>
-    </form>
+        <form method="POST" action="{{ url_for('admin.add_therapist') }}" novalidate>
+            {{ step2_form.hidden_tag() }}
+            <input type="hidden" name="wizard_step" value="2">
 
-    <hr class="divider">
+            {# Login do konta pracownika #}
+            <div class="form-group">
+                {{ step2_form.login_identifier.label }}
+                {{ step2_form.login_identifier(class="form-control", placeholder="np. anna.nowak@klinika.pl") }}
+                {% for err in step2_form.login_identifier.errors %}
+                    <span class="field-error">{{ err }}</span>
+                {% endfor %}
+            </div>
 
-    <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary btn-link">
-        Zamknij i wróć do zarządzania pracownikami
-    </a>
+            {# Hasło oraz opcjonalny numer licencji PWZ #}
+            <div class="two-cols">
+                <div class="form-group">
+                    {{ step2_form.password.label }}
+                    {{ step2_form.password(class="form-control", placeholder="Minimum 4 znaki") }}
+                    {% for err in step2_form.password.errors %}
+                        <span class="field-error">{{ err }}</span>
+                    {% endfor %}
+                </div>
+
+                <div class="form-group">
+                    {{ step2_form.license_number.label }}
+                    {{ step2_form.license_number(class="form-control", placeholder="np. PWZ-2026-1234") }}
+                    {% for err in step2_form.license_number.errors %}
+                        <span class="field-error">{{ err }}</span>
+                    {% endfor %}
+                </div>
+            </div>
+
+            {# Wybór specjalizacji przypisanych do terapeuty #}
+            <div class="form-group">
+                {{ step2_form.specialization_ids.label }}
+                <div class="checkbox-list">
+                    {% for subfield in step2_form.specialization_ids %}
+                        <label class="checkbox-item">
+                            {{ subfield }}
+                            <span>{{ subfield.label.text }}</span>
+                        </label>
+                    {% endfor %}
+                </div>
+                {% for err in step2_form.specialization_ids.errors %}
+                    <span class="field-error">{{ err }}</span>
+                {% endfor %}
+            </div>
+
+            <div class="action-buttons" style="margin-top: 1rem;">
+                {{ step2_form.submit_step2(class="btn-primary") }}
+                <a href="{{ url_for('admin.add_therapist') }}" class="btn-secondary btn-link">
+                    &larr; Wróć do Etapu 1
+                </a>
+            </div>
+        </form>
+    {% endif %}
 </section>
 {% endblock %}

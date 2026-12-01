@@ -18,6 +18,7 @@ from app.web import role_required
 from app.web.services.booking_service import (
     build_patient_booking_calendar,
     cancel_own_pending_reservation,
+    cancel_patient_confirmed_visit,
     create_pending_reservation_hold,
     get_patient_dashboard_data,
     get_therapists_for_specialization,
@@ -41,37 +42,110 @@ patient_bp = Blueprint("patient", __name__, url_prefix="/patient")
 @login_required
 @role_required("patient", "admin")
 def dashboard():
-    """Panel główny pacjenta: saldo, oczekujące płatności, wizyty, zwroty i historia transakcji."""
+    """Panel główny pacjenta: oczekujące płatności, nadchodzące wizyty oraz wizyty odwołane."""
     dashboard_data = {
         "pending_holds": [],
         "confirmed_visits": [],
         "cancelled_by_clinic": [],
     }
-    wallet_balance = Decimal("0.00")
-    transactions = []
 
     if current_user.is_patient and current_user.patient is not None:
         patient = ensure_patient_wallet_ready(current_user.patient.patient_id)
         if patient is not None:
-            wallet_balance = Decimal(patient.balance)
             dashboard_data = get_patient_dashboard_data(patient.patient_id)
-            transactions = get_patient_wallet_transactions(patient.patient_id)
 
     return render_template(
         "patient/dashboard.html",
-        wallet_balance=f"{wallet_balance:.2f}",
         pending_holds=dashboard_data["pending_holds"],
         confirmed_visits=dashboard_data["confirmed_visits"],
         cancelled_by_clinic=dashboard_data["cancelled_by_clinic"],
-        transactions=transactions,
     )
+
+
+@patient_bp.route("/profile", methods=["GET", "POST"])
+@login_required
+@role_required("patient")
+def profile():
+    """
+    Profil pacjenta:
+    - Adres e-mail (stały, nieedytowalny)
+    - Aktualne saldo wirtualnego konta
+    - Numer telefonu oraz data urodzenia (przełączane między trybem podglądu i edycji)
+    - Pełna historia płatności, zwrotów i nieudanych prób
+    """
+    if current_user.patient is None:
+        return redirect(url_for("patient.dashboard"))
+
+    patient = ensure_patient_wallet_ready(current_user.patient.patient_id)
+
+    if request.method == "POST":
+        raw_phone = request.form.get("phone_number", "").strip()
+        raw_birth_date = request.form.get("birth_date", "").strip()
+
+        if len(raw_phone) > 20:
+            flash("Numer telefonu może zawierać maksymalnie 20 znaków.", "danger")
+            return redirect(url_for("patient.profile", edit="1"))
+
+        parsed_birth_date = None
+        if raw_birth_date:
+            try:
+                parsed_birth_date = date.fromisoformat(raw_birth_date)
+                if parsed_birth_date > date.today():
+                    flash("Data urodzenia nie może być datą z przyszłości.", "danger")
+                    return redirect(url_for("patient.profile", edit="1"))
+            except ValueError:
+                flash("Nieprawidłowy format daty urodzenia.", "danger")
+                return redirect(url_for("patient.profile", edit="1"))
+
+        try:
+            patient.phone_number = raw_phone if raw_phone else None
+            patient.birth_date = parsed_birth_date
+            db.session.commit()
+            flash("Zapisano zmiany w danych profilu pacjenta.", "success")
+            return redirect(url_for("patient.profile"))
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash("Wystąpił błąd bazy danych podczas zapisywania danych.", "danger")
+            return redirect(url_for("patient.profile", edit="1"))
+
+    transactions = get_patient_wallet_transactions(patient.patient_id)
+    start_in_edit_mode = request.args.get("edit") == "1"
+
+    return render_template(
+        "patient/profile.html",
+        patient=patient,
+        user=current_user,
+        wallet_balance=f"{Decimal(patient.balance):.2f}",
+        transactions=transactions,
+        start_in_edit_mode=start_in_edit_mode,
+    )
+
+
+@patient_bp.route("/visits/<int:reservation_id>/cancel", methods=["POST"])
+@login_required
+@role_required("patient")
+def cancel_confirmed_visit(reservation_id: int):
+    """Samodzielne odwołanie potwierdzonej wizyty przez pacjenta (>24h zwrot / <24h brak zwrotu)."""
+    if current_user.patient is None:
+        return redirect(url_for("patient.dashboard"))
+
+    try:
+        ok, message = cancel_patient_confirmed_visit(
+            patient_id=current_user.patient.patient_id,
+            reservation_id=reservation_id,
+        )
+        flash(message, "success" if ok else "danger")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd bazy danych podczas odwoływania wizyty.", "danger")
+
+    return redirect(url_for("patient.dashboard"))
 
 
 @patient_bp.route("/book")
 @login_required
 @role_required("patient", "admin")
 def book_select():
-    """Zakładka 'Zapisy' — krok 1: wybór specjalizacji i lista terapeutów."""
     specializations = get_active_specializations()
     selected_spec_id = request.args.get("specialization_id", type=int)
 
@@ -97,7 +171,6 @@ def book_select():
 @login_required
 @role_required("patient", "admin")
 def book_calendar(therapist_id: int, specialization_id: int):
-    """Zakładka 'Zapisy' — krok 2: interaktywny kalendarz wybranego terapeuty."""
     therapist = get_therapist_by_id(therapist_id)
     specialization = db.session.get(Specialization, specialization_id)
 
@@ -134,10 +207,6 @@ def book_calendar(therapist_id: int, specialization_id: int):
 @login_required
 @role_required("patient", "admin")
 def confirm_booking():
-    """
-    Rozpoczyna rezerwację: blokuje wybrany termin na 15 minut (status = 'PENDING')
-    i przekierowuje pacjenta do osobnego okna wyboru metody płatności.
-    """
     therapist_id = request.form.get("therapist_id", type=int)
     specialization_id = request.form.get("specialization_id", type=int)
     work_date_str = request.form.get("work_date", "")
@@ -196,7 +265,6 @@ def confirm_booking():
 @login_required
 @role_required("patient")
 def payment_page(reservation_id: int):
-    """Osobne okno wyboru metody płatności i walidacji dla aktywnej blokady PENDING."""
     if current_user.patient is None:
         return redirect(url_for("patient.dashboard"))
 
@@ -272,7 +340,6 @@ def payment_page(reservation_id: int):
 @login_required
 @role_required("patient")
 def generate_payment_code(reservation_id: int):
-    """Endpoint AJAX generujący losowy 4-cyfrowy kod BLIK lub 6-cyfrowy kod karty."""
     if current_user.patient is None:
         return jsonify({"ok": False, "message": "Brak profilu pacjenta."}), 403
 
@@ -296,7 +363,6 @@ def generate_payment_code(reservation_id: int):
 @login_required
 @role_required("patient")
 def process_payment(reservation_id: int):
-    """Endpoint AJAX walidujący kod, saldo i blokadę czasową oraz finalizujący płatność."""
     if current_user.patient is None:
         return jsonify({"ok": False, "message": "Brak profilu pacjenta."}), 403
 
@@ -329,7 +395,6 @@ def process_payment(reservation_id: int):
 @login_required
 @role_required("patient")
 def cancel_pending_hold(reservation_id: int):
-    """Pozwala pacjentowi ręcznie zrezygnować z oczekującej blokady przed upływem 15 minut."""
     if current_user.patient is None:
         return redirect(url_for("patient.dashboard"))
 

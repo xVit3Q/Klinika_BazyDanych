@@ -100,9 +100,9 @@ def _filter_future_slots_for_day(
 def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
     """
     Zwalnia przeterminowane blokady PENDING, a następnie pobiera dla panelu pacjenta:
-    1. Aktywne rezerwacje oczekujące na płatność (PENDING z czasem do wygaśnięcia).
-    2. Wszystkie potwierdzone nadchodzące wizyty (CONFIRMED).
-    3. Ostatnie wizyty odwołane przez terapeutę/klinikę wraz z informacją o zwrocie.
+    1. Aktywne rezerwacje oczekujące na płatność (PENDING).
+    2. Potwierdzone nadchodzące wizyty (CONFIRMED) wraz z wyliczeniem prawa do zwrotu (>24h).
+    3. Wizyty odwołane przez terapeutę lub pacjenta.
     """
     release_expired_pending_reservations(commit=True)
     now = datetime.now()
@@ -125,7 +125,7 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
 
     pending_holds: list[dict[str, Any]] = []
     confirmed_visits: list[dict[str, Any]] = []
-    cancelled_by_clinic: list[dict[str, Any]] = []
+    cancelled_visits: list[dict[str, Any]] = []
 
     for res in all_reservations:
         day_obj = res.start_at.date()
@@ -155,9 +155,10 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
             )
         elif res.is_active and res.status == "CONFIRMED" and res.end_at >= now:
             paid_online = any(p.status == "PAID" for p in res.payments)
-            payment_badge = (
-                "Opłacono online" if paid_online else "Płatność na miejscu"
-            )
+            payment_badge = "Opłacono online" if paid_online else "Płatność na miejscu"
+            is_more_than_24h = (res.start_at - now) > timedelta(hours=24)
+            free_refund_deadline = (res.start_at - timedelta(hours=24)).strftime("%d.%m.%Y godz. %H:%M")
+
             confirmed_visits.append(
                 {
                     "reservation_id": res.reservation_id,
@@ -166,19 +167,21 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     "specialization_name": spec_name,
                     "therapist_name": therapist_user.full_name,
                     "price_formatted": f"{price_dec:.2f} PLN",
+                    "price_raw": f"{price_dec:.2f}",
                     "paid_online": paid_online,
                     "payment_badge": payment_badge,
+                    "is_more_than_24h": is_more_than_24h,
+                    "free_refund_deadline": free_refund_deadline,
+                    "expected_refund_formatted": (
+                        f"{price_dec:.2f} PLN" if (paid_online and is_more_than_24h) else "0.00 PLN"
+                    ),
                 }
             )
-        elif (
-            res.status == "CANCELLED"
-            and res.cancellation_reason
-            and "terapeut" in res.cancellation_reason.lower()
-        ):
+        elif res.status == "CANCELLED" and res.cancellation_reason:
             refunded_payment = next(
                 (p for p in res.payments if p.status == "REFUNDED"), None
             )
-            cancelled_by_clinic.append(
+            cancelled_visits.append(
                 {
                     "reservation_id": res.reservation_id,
                     "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
@@ -195,12 +198,12 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                 }
             )
 
-    cancelled_by_clinic.reverse()
+    cancelled_visits.reverse()
 
     return {
         "pending_holds": pending_holds,
         "confirmed_visits": confirmed_visits,
-        "cancelled_by_clinic": cancelled_by_clinic[:5],
+        "cancelled_by_clinic": cancelled_visits[:6],
     }
 
 
@@ -697,3 +700,58 @@ def cancel_own_pending_reservation(patient_id: int, reservation_id: int) -> tupl
 
     db.session.commit()
     return True, "Zwolniono tymczasową rezerwację terminu."
+def cancel_patient_confirmed_visit(patient_id: int, reservation_id: int) -> tuple[bool, str]:
+    """
+    Samodzielne odwołanie potwierdzonej wizyty przez pacjenta:
+    - > 24h przed rozpoczęciem wizyty -> pełny zwrot pieniędzy na saldo pacjenta (i odjęcie z salda terapeuty).
+    - <= 24h przed rozpoczęciem wizyty -> brak zwrotu pieniędzy.
+    - Termin natychmiast wraca do puli wolnych godzin w grafiku terapeuty.
+    """
+    from app.web.services.payment_service import refund_reservation_if_paid
+
+    now = datetime.now()
+    reservation = db.session.scalars(
+        db.select(Reservation)
+        .where(
+            Reservation.reservation_id == reservation_id,
+            Reservation.patient_id == patient_id,
+        )
+        .with_for_update()
+    ).first()
+
+    if reservation is None or not reservation.is_active or reservation.status != "CONFIRMED":
+        return False, "Nie znaleziono aktywnej wizyty do odwołania."
+
+    if reservation.start_at <= now:
+        return False, "Nie można odwołać wizyty, która już się rozpoczęła lub zakończyła."
+
+    is_more_than_24h = (reservation.start_at - now) > timedelta(hours=24)
+    visit_label = f"{reservation.start_at.strftime('%d.%m.%Y')} ({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')})"
+
+    if is_more_than_24h:
+        reason = f"Odwołano przez pacjenta na ponad 24h przed wizytą ({visit_label})."
+    else:
+        reason = f"Odwołano przez pacjenta na mniej niż 24h przed wizytą ({visit_label}) — bez zwrotu."
+
+    was_refunded, refund_amount = refund_reservation_if_paid(
+        reservation=reservation,
+        cancellation_reason=reason,
+        force_refund=is_more_than_24h,
+    )
+    db.session.commit()
+
+    if was_refunded:
+        return (
+            True,
+            f"Odwołano wizytę z dnia {visit_label}. Ponieważ odwołanie nastąpiło ponad 24 godziny przed terminem, "
+            f"zwrócono pełną kwotę {refund_amount:.2f} PLN na Twoje saldo.",
+        )
+    if is_more_than_24h:
+        return (
+            True,
+            f"Odwołano wizytę z dnia {visit_label} (płatność była ustawiona na miejscu — nie pobierano środków).",
+        )
+    return (
+        True,
+        f"Odwołano wizytę z dnia {visit_label}. Zgodnie z regulaminem (mniej niż 24 godziny do wizyty) opłata nie podlega zwrotowi.",
+    )

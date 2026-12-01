@@ -3,38 +3,84 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>{% block title %}System Rezerwacji Wizyt — Prywatna Klinika{% endblock %}</title>
+    <title>{% block title %}System Rezerwacji — Prywatna Klinika{% endblock %}</title>
     <link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
 </head>
 <body>
+    {% if current_user.is_authenticated %}
+        {% if current_user.is_admin %}
+            {% set brand_url = url_for('admin.dashboard') %}
+        {% elif current_user.is_therapist %}
+            {% set brand_url = url_for('therapist.dashboard') %}
+        {% elif current_user.is_patient %}
+            {% set brand_url = url_for('patient.dashboard') %}
+        {% else %}
+            {% set brand_url = url_for('auth.login') %}
+        {% endif %}
+    {% else %}
+        {% set brand_url = url_for('auth.login') %}
+    {% endif %}
+
     <header class="navbar">
-        <div class="container navbar-content">
-            <a href="{{ url_for('main.index') }}" class="brand">KlinikaMed — System Rezerwacji</a>
-            <nav class="nav-links">
+        <div class="navbar-inner">
+            {# LEWA STRONA PASKA: NAWIGACJA ROLI #}
+            <nav class="navbar-left">
                 {% if current_user.is_authenticated %}
                     {% if current_user.is_admin %}
                         <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
                         <a href="{{ url_for('admin.manage_staff') }}">Zarządzaj pracownikami</a>
-                        <a href="{{ url_for('patient.dashboard') }}">Podgląd panelu pacjenta</a>
-                        <a href="{{ url_for('admin.health_check') }}" target="_blank">Diagnostyka JSON</a>
+                        <a href="{{ url_for('admin.balance_tester') }}">Test sald</a>
+                        <a href="{{ url_for('patient.book_select') }}">Podgląd zapisów</a>
+                    {% elif current_user.is_therapist %}
+                        <a href="{{ url_for('therapist.dashboard', tab='visits') }}">Panel terapeuty</a>
+                        <a href="{{ url_for('therapist.dashboard', tab='schedule') }}">Mój grafik</a>
                     {% elif current_user.is_patient %}
                         <a href="{{ url_for('patient.dashboard') }}">Nadchodzące wizyty</a>
                         <a href="{{ url_for('patient.book_select') }}">Zapisy</a>
                     {% endif %}
-                    <span class="user-badge">{{ current_user.full_name }} ({{ current_user.roles | join(', ') }})</span>
-                    <a href="{{ url_for('auth.logout') }}">Wyloguj</a>
-                {% else %}
-                    <a href="{{ url_for('auth.login') }}">Logowanie</a>
-                    <a href="{{ url_for('auth.register') }}">Zarejestruj się</a>
                 {% endif %}
             </nav>
+
+            {# ŚRODEK PASKA: NAZWA SYSTEMU #}
+            <div class="navbar-center">
+                <a class="brand" href="{{ brand_url }}">KlinikaMed — System Rezerwacji</a>
+            </div>
+
+            {# PRAWA STRONA PASKA: OD PRAWEJ [WYLOGUJ] <- [PROFIL] <- [IMIĘ NAZWISKO] <- [SALDO] #}
+            <div class="navbar-right">
+                {% if current_user.is_authenticated %}
+                    {% if current_user.is_patient %}
+                        {% if header_patient_balance is not none %}
+                            <span class="nav-wallet-pill" title="Aktualne wirtualne saldo konta">
+                                Saldo: {{ header_patient_balance }} PLN
+                            </span>
+                        {% endif %}
+                        <span class="nav-user-name">{{ current_user.full_name }}</span>
+                        <a href="{{ url_for('patient.profile') }}" class="nav-profile-btn">Profil</a>
+                    {% elif current_user.is_therapist %}
+                        {% if header_therapist_balance is not none %}
+                            <a href="{{ url_for('therapist.dashboard', tab='wallet') }}" class="nav-wallet-pill">
+                                Saldo: {{ header_therapist_balance }} PLN
+                            </a>
+                        {% endif %}
+                        <span class="nav-user-name">{{ current_user.full_name }}</span>
+                    {% else %}
+                        <span class="nav-user-name">{{ current_user.full_name }}</span>
+                    {% endif %}
+
+                    <a href="{{ url_for('auth.logout') }}" class="btn-nav-logout">Wyloguj</a>
+                {% else %}
+                    <a href="{{ url_for('auth.login') }}">Logowanie</a>
+                    <a href="{{ url_for('auth.register') }}">Rejestracja</a>
+                {% endif %}
+            </div>
         </div>
     </header>
 
     <main class="{% block main_class %}container{% endblock %}" {% block main_attributes %}{% endblock %}>
         {% with messages = get_flashed_messages(with_categories=true) %}
             {% if messages %}
-                <div class="alerts">
+                <div class="flash-container">
                     {% for category, message in messages %}
                         <div class="alert alert-{{ category }}">{{ message }}</div>
                     {% endfor %}

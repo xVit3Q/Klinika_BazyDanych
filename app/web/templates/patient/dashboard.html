@@ -1,24 +1,19 @@
 {% extends "base.html" %}
 
-{% block title %}Nadchodzące wizyty i portfel — Panel pacjenta{% endblock %}
+{% block title %}Nadchodzące wizyty — Panel pacjenta{% endblock %}
 
 {% block content %}
-{# ============================================================================
-   NAGŁÓWEK PANELU PACJENTA Z AKTUALNYM WIRTUALNYM SALDEM
-   ============================================================================ #}
 <section class="card">
     <div class="section-header">
         <div>
             <h1>Panel pacjenta</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Zarządzaj swoimi wizytami, dokończ oczekujące płatności oraz sprawdzaj saldo konta.
+                Zarządzaj swoimi nadchodzącymi wizytami lub umów nowy termin konsultacji.
             </p>
         </div>
-
-        <div class="wallet-balance-card">
-            <span class="wallet-balance-label">Dostępne środki na koncie</span>
-            <span class="wallet-balance-value">{{ wallet_balance }} PLN</span>
-        </div>
+        <a href="{{ url_for('patient.profile') }}" class="btn-secondary btn-inline">
+            Profil i historia płatności
+        </a>
     </div>
 
     <div class="tabs-bar">
@@ -31,9 +26,6 @@
     </div>
 </section>
 
-{# ============================================================================
-   SEKCJA 1: REZERWACJE OCZEKUJĄCE NA PŁATNOŚĆ (BLOKADA 15-MINUTOWA)
-   ============================================================================ #}
 {% if pending_holds %}
 <section class="card pending-hold-card">
     <div class="section-header" style="margin-bottom: 0.75rem;">
@@ -93,9 +85,6 @@
 </section>
 {% endif %}
 
-{# ============================================================================
-   SEKCJA 2: POTWIERDZONE NADCHODZĄCE WIZYTY PACJENTA
-   ============================================================================ #}
 <section class="card">
     <div class="section-header" style="margin-bottom: 0.75rem;">
         <h2 style="margin-bottom: 0;">Nadchodzące wizyty</h2>
@@ -114,6 +103,7 @@
                     <th>Z kim</th>
                     <th>Koszt</th>
                     <th>Status płatności</th>
+                    <th style="width: 145px;">Akcja</th>
                 </tr>
             </thead>
             <tbody>
@@ -135,6 +125,20 @@
                                 </span>
                             {% endif %}
                         </td>
+                        <td>
+                            <button type="button"
+                                    class="btn-danger btn-sm open-cancel-visit-modal"
+                                    data-cancel-url="{{ url_for('patient.cancel_confirmed_visit', reservation_id=visit.reservation_id) }}"
+                                    data-visit-title="{{ visit.specialization_name }} — {{ visit.therapist_name }}"
+                                    data-visit-when="{{ visit.day_label }}, godz. {{ visit.time_label }}"
+                                    data-paid-online="{{ '1' if visit.paid_online else '0' }}"
+                                    data-more-than-24h="{{ '1' if visit.is_more_than_24h else '0' }}"
+                                    data-deadline="{{ visit.free_refund_deadline }}"
+                                    data-refund-amount="{{ visit.expected_refund_formatted }}"
+                                    data-visit-price="{{ visit.price_formatted }}">
+                                Odwołaj wizytę
+                            </button>
+                        </td>
                     </tr>
                 {% endfor %}
             </tbody>
@@ -149,14 +153,11 @@
     {% endif %}
 </section>
 
-{# ============================================================================
-   SEKCJA 3: WIZYTY ODWOŁANE PRZEZ TERAPEUTĘ / KLINIKĘ ORAZ STATUS ZWROTU
-   ============================================================================ #}
 {% if cancelled_by_clinic %}
 <section class="card">
-    <h2>Wizyty odwołane przez terapeutę / klinikę</h2>
+    <h2>Ostatnie odwołane wizyty</h2>
     <p class="subtitle">
-        W przypadku wizyt opłaconych online środki zostały automatycznie zwrócone na Twoje konto.
+        Informacje o anulowanych rezerwacjach i ewentualnym zwrocie środków na konto.
     </p>
 
     <table class="data-table">
@@ -182,7 +183,7 @@
                                 Zwrócono {{ item.refund_amount_formatted }}
                             </span>
                         {% else %}
-                            <span class="text-muted">Brak pobranej opłaty online</span>
+                            <span class="text-muted">Brak zwrotu</span>
                         {% endif %}
                     </td>
                 </tr>
@@ -193,69 +194,108 @@
 {% endif %}
 
 {# ============================================================================
-   SEKCJA 4: HISTORIA TRANSAKCJI FINANSOWYCH PACJENTA
+   OKNO POTWIERDZENIA ODWOŁANIA WIZYTY PRZEZ PACJENTA (ZASADY ZWROTU 24H)
    ============================================================================ #}
-<section class="card">
-    <h2>Historia płatności i zwrotów</h2>
-    <p class="subtitle">Zestawienie wszystkich operacji na Twoim wirtualnym koncie.</p>
+<div id="cancelVisitModalOverlay" class="modal-overlay" hidden>
+    <div class="modal-box modal-box-wide" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">
+        <div class="modal-top-bar">
+            <span class="modal-subtitle-tag">Potwierdzenie rezygnacji z wizyty</span>
+            <button type="button" id="closeCancelModalBtn" class="modal-close-btn">&times; Zamknij</button>
+        </div>
 
-    {% if transactions %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th style="width: 155px;">Data i godzina</th>
-                    <th style="width: 165px;">Typ operacji</th>
-                    <th>Opis</th>
-                    <th style="width: 130px;">Kwota</th>
-                    <th style="width: 135px;">Saldo po</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for tx in transactions %}
-                    <tr>
-                        <td>{{ tx.created_at_label }}</td>
-                        <td><strong>{{ tx.type_label }}</strong></td>
-                        <td>{{ tx.description }}</td>
-                        <td>
-                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
-                                {{ tx.amount_formatted }}
-                            </span>
-                        </td>
-                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji finansowych.</p>
-    {% endif %}
-</section>
+        <h3 id="cancelModalTitle">Czy na pewno chcesz odwołać tę wizytę?</h3>
+
+        <div class="modal-summary">
+            <p>Wizyta: <strong id="cancelModalVisitTitle"></strong></p>
+            <p>Termin: <strong id="cancelModalVisitWhen"></strong></p>
+            <p>Kwota zwrotu na Twoje saldo: <strong id="cancelModalRefundAmount"></strong></p>
+        </div>
+
+        <div id="cancelModalRuleBanner" class="alert alert-info" style="margin-bottom: 1rem;"></div>
+
+        <form id="cancelVisitForm" method="POST" action="">
+            <div class="modal-actions">
+                <button type="submit" class="btn-danger">Potwierdź odwołanie wizyty</button>
+                <button type="button" id="abortCancelModalBtn" class="btn-secondary">Zachowaj wizytę</button>
+            </div>
+        </form>
+    </div>
+</div>
 
 <script>
 document.addEventListener("DOMContentLoaded", function () {
+    // Odliczanie blokad PENDING
     const badges = document.querySelectorAll(".hold-countdown-badge");
-    if (!badges.length) return;
-
     function formatMMSS(totalSec) {
         const mins = Math.floor(totalSec / 60);
         const secs = totalSec % 60;
         return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
     }
-
     badges.forEach(function (badge) {
         let remaining = parseInt(badge.dataset.remainingSeconds || "0", 10);
         badge.textContent = formatMMSS(remaining);
-
         const interval = setInterval(function () {
             remaining -= 1;
             if (remaining <= 0) {
                 clearInterval(interval);
-                badge.textContent = "Wygasła";
                 window.location.reload();
                 return;
             }
             badge.textContent = formatMMSS(remaining);
         }, 1000);
+    });
+
+    // Okno potwierdzenia anulowania potwierdzonej wizyty (zasada 24h)
+    const modalOverlay = document.getElementById("cancelVisitModalOverlay");
+    const cancelForm = document.getElementById("cancelVisitForm");
+    const titleEl = document.getElementById("cancelModalVisitTitle");
+    const whenEl = document.getElementById("cancelModalVisitWhen");
+    const refundEl = document.getElementById("cancelModalRefundAmount");
+    const ruleBanner = document.getElementById("cancelModalRuleBanner");
+
+    document.querySelectorAll(".open-cancel-visit-modal").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            cancelForm.action = this.dataset.cancelUrl;
+            titleEl.textContent = this.dataset.visitTitle;
+            whenEl.textContent = this.dataset.visitWhen;
+            refundEl.textContent = this.dataset.refundAmount;
+
+            const isPaidOnline = this.dataset.paidOnline === "1";
+            const isMoreThan24h = this.dataset.moreThan24h === "1";
+            const deadline = this.dataset.deadline;
+            const visitPrice = this.dataset.visitPrice;
+
+            if (!isPaidOnline) {
+                ruleBanner.className = "alert alert-info";
+                ruleBanner.textContent =
+                    "Ta wizyta została zarezerwowana z płatnością na miejscu w klinice. " +
+                    "Odwołanie nie wiąże się z potrąceniem ani zwrotem środków z salda.";
+            } else if (isMoreThan24h) {
+                ruleBanner.className = "alert alert-success";
+                ruleBanner.textContent =
+                    "Zasada zwrotu: Odwołujesz wizytę na ponad 24 godziny przed jej rozpoczęciem " +
+                    "(termin bezpłatnej rezygnacji mija " + deadline + "). Otrzymasz pełny zwrot " +
+                    visitPrice + " na swoje wirtualne saldo.";
+            } else {
+                ruleBanner.className = "alert alert-danger";
+                ruleBanner.textContent =
+                    "Uwaga — brak zwrotu: Do rozpoczęcia wizyty pozostało mniej niż 24 godziny " +
+                    "(granica darmowego odwołania minęła " + deadline + "). " +
+                    "W przypadku anulowania opłata (" + visitPrice + ") nie zostanie zwrócona.";
+            }
+
+            modalOverlay.hidden = false;
+        });
+    });
+
+    function closeCancelModal() {
+        modalOverlay.hidden = true;
+    }
+
+    document.getElementById("closeCancelModalBtn").addEventListener("click", closeCancelModal);
+    document.getElementById("abortCancelModalBtn").addEventListener("click", closeCancelModal);
+    modalOverlay.addEventListener("click", function (e) {
+        if (e.target === modalOverlay) closeCancelModal();
     });
 });
 </script>

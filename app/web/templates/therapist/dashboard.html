@@ -1,0 +1,328 @@
+{% extends "base.html" %}
+
+{% block title %}Panel terapeuty — {{ therapist.user.full_name }}{% endblock %}
+
+{% block content %}
+<section class="card">
+    <div class="section-header">
+        <div>
+            <h1>Panel terapeuty — {{ therapist.user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Specjalizacje:
+                {% set active_specs = [] %}
+                {% for link in therapist.therapist_specializations %}
+                    {% if link.is_active and link.specialization and link.specialization.is_active %}
+                        {% set _ = active_specs.append(link.specialization.name) %}
+                    {% endif %}
+                {% endfor %}
+                <strong>{{ active_specs | join(', ') if active_specs else 'Brak' }}</strong>
+            </p>
+        </div>
+
+        <div class="wallet-balance-card">
+            <span class="wallet-balance-label">Wirtualne saldo terapeuty</span>
+            <span class="wallet-balance-value">{{ wallet_balance }} PLN</span>
+        </div>
+    </div>
+
+    <div class="tabs-bar">
+        <a href="{{ url_for('therapist.dashboard', tab='visits') }}"
+           class="tab-link {% if active_tab == 'visits' %}tab-active{% endif %}">
+            Nadchodzące wizyty
+        </a>
+        <a href="{{ url_for('therapist.dashboard', tab='completed') }}"
+           class="tab-link {% if active_tab == 'completed' %}tab-active{% endif %}">
+            Zakończone wizyty
+        </a>
+        <a href="{{ url_for('therapist.dashboard', tab='schedule', year=calendar_data.year, month=calendar_data.month) }}"
+           class="tab-link {% if active_tab == 'schedule' %}tab-active{% endif %}">
+            Grafik
+        </a>
+        <a href="{{ url_for('therapist.dashboard', tab='wallet') }}"
+           class="tab-link {% if active_tab == 'wallet' %}tab-active{% endif %}">
+            Saldo i historia transakcji
+        </a>
+    </div>
+</section>
+
+{# ZAKŁADKA 1: NADCHODZĄCE WIZYTY #}
+{% if active_tab == 'visits' %}
+<section class="card">
+    <h2 class="table-title-center">Nadchodzące wizyty (najbliższe {{ schedule_rules.upcoming_visits_days }} dni)</h2>
+
+    <div class="week-days-list">
+        {% for day_group in upcoming_week %}
+            <div class="week-day-block">
+                <div class="week-day-header">
+                    <span>{{ day_group.header_label }}</span>
+                    {% if day_group.is_today %}
+                        <span class="today-pill">Dzisiaj</span>
+                    {% endif %}
+                </div>
+
+                {% if day_group.visits %}
+                    <table class="data-table" style="margin-top: 0;">
+                        <thead>
+                            <tr>
+                                <th style="width: 150px;">Godzina</th>
+                                <th>Specjalizacja</th>
+                                <th>Pacjent</th>
+                                <th style="width: 155px;">Akcja</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for visit in day_group.visits %}
+                                <tr>
+                                    <td><strong>{{ visit.start_at.strftime('%H:%M') }} – {{ visit.end_at.strftime('%H:%M') }}</strong></td>
+                                    <td>{{ visit.therapist_specialization.specialization.name }}</td>
+                                    <td>{{ visit.patient.user.full_name if visit.patient and visit.patient.user else 'Pacjent' }}</td>
+                                    <td>
+                                        <form method="POST"
+                                              action="{{ url_for('therapist.cancel_reservation_route', reservation_id=visit.reservation_id) }}"
+                                              data-confirm="Czy na pewno chcesz odwołać tę wizytę? Pacjent otrzyma pełny zwrot pieniędzy."
+                                              onsubmit="return confirm(this.dataset.confirm);">
+                                            <input type="hidden" name="return_tab" value="visits">
+                                            <button type="submit" class="btn-danger btn-sm">Odwołaj wizytę</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% else %}
+                    <div class="week-day-empty">Brak zaplanowanych wizyt</div>
+                {% endif %}
+            </div>
+        {% endfor %}
+    </div>
+</section>
+
+{# ZAKŁADKA 2: ZAKOŃCZONE WIZYTY I ROZLICZANIE PŁATNOŚCI NA MIEJSCU #}
+{% elif active_tab == 'completed' %}
+<section class="card">
+    <h2>Zakończone wizyty</h2>
+    <p class="subtitle">
+        Wykaz odbytych konsultacji. Dla wizyt zarezerwowanych z płatnością na miejscu możesz potwierdzić uregulowanie opłaty w recepcji.
+    </p>
+
+    {% if completed_visits %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th>Dzień</th>
+                    <th>Godzina</th>
+                    <th>Specjalizacja</th>
+                    <th>Pacjent</th>
+                    <th>Kwota</th>
+                    <th>Status płatności</th>
+                    <th style="width: 195px;">Rozliczenie</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for visit in completed_visits %}
+                    <tr>
+                        <td><strong>{{ visit.day_label }}</strong></td>
+                        <td>{{ visit.time_label }}</td>
+                        <td>{{ visit.specialization_name }}</td>
+                        <td>{{ visit.patient_name }}</td>
+                        <td>{{ visit.price_formatted }}</td>
+                        <td>
+                            <span class="badge badge-{{ visit.payment_badge }}" style="margin-bottom: 0;">
+                                {{ visit.payment_status_label }}
+                            </span>
+                        </td>
+                        <td>
+                            {% if visit.can_settle_on_site %}
+                                <form method="POST"
+                                      action="{{ url_for('therapist.settle_onsite_route', reservation_id=visit.reservation_id) }}"
+                                      data-confirm="Potwierdzić otrzymanie płatności na miejscu ({{ visit.price_formatted }})?"
+                                      onsubmit="return confirm(this.dataset.confirm);">
+                                    <button type="submit" class="btn-primary btn-sm">Potwierdź wpłatę</button>
+                                </form>
+                            {% else %}
+                                <span class="text-muted">—</span>
+                            {% endif %}
+                        </td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-muted">Brak zakończonych wizyt w historii.</p>
+    {% endif %}
+</section>
+
+{# ZAKŁADKA 3: GRAFIK PRACY TERAPEUTY #}
+{% elif active_tab == 'schedule' %}
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h2 style="margin-bottom: 0.2rem;">Mój grafik pracy</h2>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Kliknij dzień w kalendarzu, aby zobaczyć wizyty lub odwołać dzień (odwołanie zwraca środki opłaconym pacjentom).
+            </p>
+        </div>
+
+        <a href="{{ url_for('therapist.manage_schedule', year=calendar_data.year, month=calendar_data.month, day=calendar_data.selected_day.iso if calendar_data.selected_day else '') }}"
+           class="btn-primary btn-inline">
+            Ustaw godziny pracy
+        </a>
+    </div>
+
+    <div class="calendar-nav-bar">
+        {% if calendar_data.can_go_prev %}
+            <a href="{{ url_for('therapist.dashboard', tab='schedule', year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                &larr; Poprzedni miesiąc
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
+        {% endif %}
+
+        <div class="calendar-month-title">
+            {{ calendar_data.month_name }} {{ calendar_data.year }}
+        </div>
+
+        {% if calendar_data.can_go_next %}
+            <a href="{{ url_for('therapist.dashboard', tab='schedule', year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
+    </div>
+
+    <div class="calendar-grid">
+        <div class="calendar-weekday">Pon</div>
+        <div class="calendar-weekday">Wt</div>
+        <div class="calendar-weekday">Śr</div>
+        <div class="calendar-weekday">Czw</div>
+        <div class="calendar-weekday">Pt</div>
+        <div class="calendar-weekday">Sob</div>
+        <div class="calendar-weekday">Nd</div>
+
+        {% for week in calendar_data.weeks %}
+            {% for day in week %}
+                {% if day is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% else %}
+                    {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == day.iso %}
+                    <a href="{{ url_for('therapist.dashboard', tab='schedule', year=calendar_data.year, month=calendar_data.month, day=day.iso) }}"
+                       class="calendar-cell cal-status-{{ day.color_status }} {% if is_selected %}cal-selected{% endif %}">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">{{ day.status_label }}</div>
+                        {% if day.shifts %}
+                            <div class="cal-day-shifts">{{ day.shifts | join(', ') }}</div>
+                        {% endif %}
+                    </a>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+    </div>
+
+    {% if calendar_data.selected_day %}
+        <div class="day-detail-panel">
+            <div class="section-header" style="margin-bottom: 0.75rem;">
+                <h3>{{ calendar_data.selected_day.display_label }}</h3>
+                <div class="action-buttons">
+                    {% if not calendar_data.selected_day.is_past %}
+                        <a href="{{ url_for('therapist.manage_schedule', year=calendar_data.year, month=calendar_data.month, day=calendar_data.selected_day.iso) }}"
+                           class="btn-primary btn-sm" style="width: auto; text-decoration: none;">
+                            Zmień godziny dnia
+                        </a>
+                    {% endif %}
+
+                    {% if calendar_data.selected_day.has_schedule %}
+                        <form method="POST"
+                              action="{{ url_for('therapist.cancel_day_route') }}"
+                              data-confirm="Czy na pewno chcesz odwołać cały dzień pracy? Opłaceni pacjenci otrzymają pełny zwrot pieniędzy."
+                              onsubmit="return confirm(this.dataset.confirm);">
+                            <input type="hidden" name="work_date" value="{{ calendar_data.selected_day.iso }}">
+                            <button type="submit" class="btn-danger btn-sm">Odwołaj dzień</button>
+                        </form>
+                    {% endif %}
+                </div>
+            </div>
+
+            {% if calendar_data.selected_day.has_schedule %}
+                <p><strong>Godziny przyjęć:</strong> {{ calendar_data.selected_day.shifts | join(', ') }}</p>
+                {% if calendar_data.selected_day.reservations %}
+                    <table class="data-table">
+                        <thead>
+                            <tr>
+                                <th>Godzina</th>
+                                <th>Specjalizacja</th>
+                                <th>Pacjent</th>
+                                <th>Akcja</th>
+                            </tr>
+                        </thead>
+                        <tbody>
+                            {% for visit in calendar_data.selected_day.reservations %}
+                                <tr>
+                                    <td><strong>{{ visit.start_at.strftime('%H:%M') }} – {{ visit.end_at.strftime('%H:%M') }}</strong></td>
+                                    <td>{{ visit.therapist_specialization.specialization.name }}</td>
+                                    <td>{{ visit.patient.user.full_name if visit.patient and visit.patient.user else 'Pacjent' }}</td>
+                                    <td>
+                                        <form method="POST"
+                                              action="{{ url_for('therapist.cancel_reservation_route', reservation_id=visit.reservation_id) }}"
+                                              data-confirm="Odwołać wizytę i zwrócić środki pacjentowi?"
+                                              onsubmit="return confirm(this.dataset.confirm);">
+                                            <input type="hidden" name="return_tab" value="schedule">
+                                            <input type="hidden" name="work_date" value="{{ calendar_data.selected_day.iso }}">
+                                            <button type="submit" class="btn-danger btn-sm">Odwołaj wizytę</button>
+                                        </form>
+                                    </td>
+                                </tr>
+                            {% endfor %}
+                        </tbody>
+                    </table>
+                {% else %}
+                    <p class="text-muted">Brak umówionych wizyt w tym dniu.</p>
+                {% endif %}
+            {% else %}
+                <p class="text-muted">W tym dniu nie masz ustawionych godzin przyjęć.</p>
+            {% endif %}
+        </div>
+    {% endif %}
+</section>
+
+{# ZAKŁADKA 4: SALDO I HISTORIA TRANSAKCJI TERAPEUTY #}
+{% elif active_tab == 'wallet' %}
+<section class="card">
+    <h2>Historia transakcji na koncie terapeuty</h2>
+    <p class="subtitle">Zestawienie przychodów z opłaconych wizyt, zwrotów oraz salda początkowego.</p>
+
+    {% if wallet_transactions %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 155px;">Data i godzina</th>
+                    <th style="width: 195px;">Typ operacji</th>
+                    <th>Opis</th>
+                    <th style="width: 130px;">Kwota</th>
+                    <th style="width: 135px;">Saldo po</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tx in wallet_transactions %}
+                    <tr>
+                        <td>{{ tx.created_at_label }}</td>
+                        <td><strong>{{ tx.type_label }}</strong></td>
+                        <td>{{ tx.description }}</td>
+                        <td>
+                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
+                                {{ tx.amount_formatted }}
+                            </span>
+                        </td>
+                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-muted">Brak zarejestrowanych operacji na Twoim koncie.</p>
+    {% endif %}
+</section>
+{% endif %}
+{% endblock %}

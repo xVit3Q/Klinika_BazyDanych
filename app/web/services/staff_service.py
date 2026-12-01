@@ -1,10 +1,11 @@
-import unicodedata
-import uuid
+import secrets
+from datetime import datetime
+from typing import Any
 
 from sqlalchemy import func
 from sqlalchemy.orm import joinedload
 
-from app.clinic_settings import SPECIALIZATIONS_TABLE, get_specialization_config
+from app.clinic_settings import get_specialization_config
 from app.database import db
 from app.database.models import (
     Specialization,
@@ -12,49 +13,25 @@ from app.database.models import (
     TherapistSpecialization,
     User,
 )
-
-
-def _normalize_ascii(text: str) -> str:
-    """Zamienia polskie znaki na ASCII na potrzeby generowania technicznego identyfikatora."""
-    normalized = unicodedata.normalize("NFKD", text.strip().lower())
-    ascii_only = normalized.encode("ascii", "ignore").decode("ascii")
-    cleaned = "".join(ch for ch in ascii_only if ch.isalnum())
-    return cleaned or "terapeuta"
-
-
-def ensure_initial_specializations() -> None:
-    """
-    Dodaje specjalizacje z tabeli SPECIALIZATIONS_TABLE wyłącznie wtedy, gdy
-    tabela specializations w bazie jest jeszcze pusta.
-    """
-    count = db.session.scalar(db.select(func.count(Specialization.specialization_id)))
-    if count == 0:
-        for item in SPECIALIZATIONS_TABLE:
-            db.session.add(
-                Specialization(
-                    name=item["name"],
-                    description=item["description"],
-                    is_active=True,
-                )
-            )
-        db.session.commit()
+from app.web.services.payment_service import (
+    ensure_therapist_wallet_ready,
+    initialize_therapist_wallet,
+)
 
 
 def get_active_specializations() -> list[Specialization]:
-    """Zwraca listę wszystkich aktywnych specjalizacji z tabeli specializations."""
-    stmt = (
-        db.select(Specialization)
-        .where(Specialization.is_active.is_(True))
-        .order_by(Specialization.name.asc())
+    return list(
+        db.session.scalars(
+            db.select(Specialization)
+            .where(Specialization.is_active.is_(True))
+            .order_by(Specialization.name.asc())
+        ).all()
     )
-    return list(db.session.scalars(stmt).all())
 
 
-def get_active_therapists() -> list[Therapist]:
-    """Zwraca listę aktywnych terapeutów wraz z danymi użytkownika i specjalizacjami."""
+def get_all_therapists(include_inactive: bool = False) -> list[Therapist]:
     stmt = (
         db.select(Therapist)
-        .where(Therapist.is_active.is_(True))
         .options(
             joinedload(Therapist.user),
             joinedload(Therapist.therapist_specializations).joinedload(
@@ -63,17 +40,15 @@ def get_active_therapists() -> list[Therapist]:
         )
         .order_by(Therapist.therapist_id.asc())
     )
+    if not include_inactive:
+        stmt = stmt.where(Therapist.is_active.is_(True))
     return list(db.session.scalars(stmt).unique().all())
 
 
 def get_therapist_by_id(therapist_id: int) -> Therapist | None:
-    """Pobiera pojedynczego aktywnego terapeutę wraz z powiązaniami."""
     stmt = (
         db.select(Therapist)
-        .where(
-            Therapist.therapist_id == therapist_id,
-            Therapist.is_active.is_(True),
-        )
+        .where(Therapist.therapist_id == therapist_id)
         .options(
             joinedload(Therapist.user),
             joinedload(Therapist.therapist_specializations).joinedload(
@@ -84,129 +59,181 @@ def get_therapist_by_id(therapist_id: int) -> Therapist | None:
     return db.session.scalars(stmt).unique().first()
 
 
-def _sync_therapist_specializations(therapist: Therapist, specialization_ids: list[int]) -> None:
-    """Aktualizuje przypisane specjalizacje terapeuty (aktywuje wybrane, dezaktywuje odznaczone)."""
-    selected_set = set(specialization_ids)
-    existing_links = {
-        link.specialization_id: link for link in therapist.therapist_specializations
+def find_therapists_by_full_name(first_name: str, last_name: str) -> dict[str, Any]:
+    """
+    Etap 1 dodawania terapeuty: sprawdza, czy w bazie istnieje już terapeuta
+    o podanym imieniu i nazwisku (zarówno nieaktywny is_active=0, jak i aktywny is_active=1).
+    """
+    clean_first = first_name.strip().lower()
+    clean_last = last_name.strip().lower()
+
+    stmt = (
+        db.select(Therapist)
+        .join(User, Therapist.user_id == User.user_id)
+        .where(
+            func.lower(User.first_name) == clean_first,
+            func.lower(User.last_name) == clean_last,
+        )
+        .options(joinedload(Therapist.user))
+        .order_by(Therapist.therapist_id.asc())
+    )
+    matches = list(db.session.scalars(stmt).unique().all())
+
+    inactive_match = next((t for t in matches if not t.is_active), None)
+    active_match = next((t for t in matches if t.is_active), None)
+
+    return {
+        "inactive_therapist": inactive_match,
+        "active_therapist": active_match,
     }
 
-    # Dezaktywuj odznaczone lub reaktywuj wcześniej przypisane
-    for spec_id, link in existing_links.items():
-        link.is_active = spec_id in selected_set
 
-    # Dodaj zupełnie nowe powiązania
-    missing_ids = selected_set - set(existing_links.keys())
-    if missing_ids:
-        valid_specs = db.session.scalars(
+def reactivate_therapist(therapist_id: int) -> tuple[bool, str]:
+    """
+    Przypadek 1 z Etapu 1: przywraca nieaktywnego terapeutę (is_active: 0 -> 1)
+    wraz z jego kontem logowania w tabeli users, bez tworzenia duplikatów.
+    """
+    therapist = db.session.scalars(
+        db.select(Therapist)
+        .where(Therapist.therapist_id == therapist_id)
+        .options(joinedload(Therapist.user))
+        .with_for_update()
+    ).first()
+
+    if therapist is None:
+        return False, "Nie znaleziono rekordu terapeuty do aktywacji."
+
+    therapist.is_active = True
+    if therapist.user is not None:
+        therapist.user.is_active = True
+
+    db.session.flush()
+    ensure_therapist_wallet_ready(therapist.therapist_id)
+    db.session.commit()
+
+    return (
+        True,
+        f"Przywrócono i aktywowano istniejący profil terapeuty: {therapist.user.full_name} "
+        f"(login: {therapist.user.email}).",
+    )
+
+
+def create_therapist_with_account(
+    first_name: str,
+    last_name: str,
+    login_identifier: str,
+    raw_password: str,
+    specialization_ids: list[int],
+    license_number: str = "",
+) -> tuple[bool, str]:
+    """
+    Etap 2 dodawania terapeuty: atomowo tworzy:
+    - konto w tabeli users (rola 'therapist')
+    - profil w tabeli therapists (z wylosowanym saldem 400–10 000 PLN)
+    - powiązania specjalizacji w therapist_specializations.
+    """
+    clean_first = first_name.strip()
+    clean_last = last_name.strip()
+    clean_login = login_identifier.strip().lower()
+
+    if not clean_first or not clean_last:
+        return False, "Podaj imię oraz nazwisko terapeuty."
+
+    if not clean_login or len(clean_login) < 3:
+        return False, "Podaj poprawny login (min. 3 znaki) do konta pracownika."
+
+    if not raw_password or len(raw_password) < 4:
+        return False, "Hasło pracownika musi mieć co najmniej 4 znaki."
+
+    if not specialization_ids:
+        return False, "Wybierz przynajmniej jedną specjalizację terapeuty."
+
+    existing_user = db.session.scalars(
+        db.select(User).where(func.lower(User.email) == clean_login)
+    ).first()
+    if existing_user is not None:
+        return False, f"Login '{clean_login}' jest już zajęty przez innego użytkownika."
+
+    clean_license = license_number.strip()
+    if not clean_license:
+        clean_license = f"PWZ-{datetime.now().year}-{1000 + secrets.randbelow(9000)}"
+
+    existing_license = db.session.scalars(
+        db.select(Therapist).where(Therapist.license_number == clean_license)
+    ).first()
+    if existing_license is not None:
+        return False, f"Numer prawa wykonywania zawodu '{clean_license}' jest już przypisany."
+
+    specializations = list(
+        db.session.scalars(
             db.select(Specialization).where(
-                Specialization.specialization_id.in_(missing_ids),
+                Specialization.specialization_id.in_(specialization_ids),
                 Specialization.is_active.is_(True),
             )
         ).all()
+    )
+    if not specializations:
+        return False, "Nie znaleziono wybranych specjalizacji."
 
-        for spec in valid_specs:
-            spec_cfg = get_specialization_config(spec.name)
+    try:
+        new_user = User(
+            email=clean_login,
+            first_name=clean_first,
+            last_name=clean_last,
+            is_active=True,
+            created_at=datetime.now(),
+        )
+        new_user.set_password(raw_password)
+        db.session.add(new_user)
+        db.session.flush()
+
+        new_therapist = Therapist(
+            user_id=new_user.user_id,
+            license_number=clean_license,
+            is_active=True,
+            created_at=datetime.now(),
+        )
+        db.session.add(new_therapist)
+        db.session.flush()
+
+        for spec in specializations:
+            cfg = get_specialization_config(spec.name)
             db.session.add(
                 TherapistSpecialization(
-                    therapist_id=therapist.therapist_id,
+                    therapist_id=new_therapist.therapist_id,
                     specialization_id=spec.specialization_id,
-                    price=spec_cfg["price"],
+                    price=cfg["price"],
                     is_active=True,
                 )
             )
 
-
-def create_or_reactivate_therapist(
-    first_name: str,
-    last_name: str,
-    specialization_ids: list[int],
-) -> tuple[Therapist | None, str]:
-    """
-    Tworzy nowego terapeutę lub przywraca istniejącego, jeśli ma status is_active = False.
-    Zwraca krotkę (obiekt Therapist lub None, komunikat statusu).
-    """
-    clean_first = first_name.strip()
-    clean_last = last_name.strip()
-
-    # Szukaj istniejącego terapeuty o tym samym imieniu i nazwisku (bez względu na wielkość liter)
-    existing_stmt = (
-        db.select(Therapist)
-        .join(User, Therapist.user_id == User.user_id)
-        .where(
-            func.lower(User.first_name) == clean_first.lower(),
-            func.lower(User.last_name) == clean_last.lower(),
-        )
-        .options(
-            joinedload(Therapist.user),
-            joinedload(Therapist.therapist_specializations),
-        )
-    )
-    existing_therapist = db.session.scalars(existing_stmt).unique().first()
-
-    if existing_therapist is not None:
-        if existing_therapist.is_active:
-            return None, f"Terapeuta {clean_first} {clean_last} znajduje się już na aktywnej liście."
-
-        # Reaktywacja wcześniej usuniętego (nieaktywnego) terapeuty
-        existing_therapist.is_active = True
-        if existing_therapist.user:
-            existing_therapist.user.first_name = clean_first
-            existing_therapist.user.last_name = clean_last
-            existing_therapist.user.is_active = True
-
-        _sync_therapist_specializations(existing_therapist, specialization_ids)
+        initial_bal = initialize_therapist_wallet(new_therapist, commit=False)
         db.session.commit()
+
+        spec_names = ", ".join(s.name for s in specializations)
         return (
-            existing_therapist,
-            f"Przywrócono wcześniej nieaktywnego terapeutę: {existing_therapist.user.full_name}.",
+            True,
+            f"Utworzono konto terapeuty {new_user.full_name} (login: {new_user.email}, "
+            f"specjalizacje: {spec_names}, saldo startowe: {initial_bal:.2f} PLN).",
         )
-
-    # Utworzenie nowego rekordu terapeuty
-    first_slug = _normalize_ascii(clean_first)
-    last_slug = _normalize_ascii(clean_last)
-    unique_suffix = uuid.uuid4().hex[:6]
-
-    tech_email = f"{first_slug}.{last_slug}.{unique_suffix}@klinika.local"
-    license_number = f"LIC-{uuid.uuid4().hex[:8].upper()}"
-
-    user = User(
-        email=tech_email,
-        first_name=clean_first,
-        last_name=clean_last,
-        is_active=True,
-    )
-    user.set_password("therapist123")
-    db.session.add(user)
-    db.session.flush()
-
-    therapist = Therapist(
-        user_id=user.user_id,
-        license_number=license_number,
-        is_active=True,
-    )
-    db.session.add(therapist)
-    db.session.flush()
-
-    _sync_therapist_specializations(therapist, specialization_ids)
-    db.session.commit()
-    return therapist, f"Dodano nowego terapeutę: {user.full_name}."
+    except Exception:
+        db.session.rollback()
+        raise
 
 
-def deactivate_therapist(therapist_id: int) -> bool:
-    """
-    Dezaktywuje terapeutę bez fizycznego usuwania go z bazy danych (is_active = False).
-    """
-    therapist = db.session.get(Therapist, therapist_id)
-    if therapist is None or not therapist.is_active:
-        return False
+def deactivate_therapist(therapist_id: int) -> tuple[bool, str]:
+    """Dezaktywuje terapeutę (soft-delete is_active = False) z zachowaniem historii."""
+    therapist = db.session.scalars(
+        db.select(Therapist)
+        .where(Therapist.therapist_id == therapist_id)
+        .options(joinedload(Therapist.user))
+    ).first()
+
+    if therapist is None:
+        return False, "Nie znaleziono terapeuty."
 
     therapist.is_active = False
-    if therapist.user:
+    if therapist.user is not None:
         therapist.user.is_active = False
-
-    for link in therapist.therapist_specializations:
-        link.is_active = False
-
     db.session.commit()
-    return True
+    return True, f"Dezaktywowano terapeutę {therapist.user.full_name} (można go przywrócić przy ponownym dodawaniu)."

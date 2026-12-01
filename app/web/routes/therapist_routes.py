@@ -1,0 +1,265 @@
+from datetime import date
+from decimal import Decimal
+
+from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask_login import current_user, login_required
+from sqlalchemy.exc import SQLAlchemyError
+
+from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
+from app.database import db
+from app.web import role_required
+from app.web.forms.admin_forms import ManageScheduleForm
+from app.web.services.payment_service import (
+    ensure_therapist_wallet_ready,
+    get_therapist_wallet_transactions,
+    settle_on_site_payment,
+)
+from app.web.services.schedule_service import (
+    build_therapist_month_calendar,
+    cancel_single_reservation,
+    cancel_therapist_day,
+    get_hour_choices,
+    get_therapist_completed_visits,
+    get_today_schedule_constraints,
+    get_upcoming_week_grouped,
+    save_therapist_schedule_for_days,
+)
+from app.web.services.staff_service import get_therapist_by_id
+
+therapist_bp = Blueprint("therapist", __name__, url_prefix="/therapist")
+
+
+def _get_logged_in_therapist():
+    if current_user.therapist is None:
+        return None
+    return get_therapist_by_id(current_user.therapist.therapist_id)
+
+
+@therapist_bp.route("/")
+@login_required
+@role_required("therapist")
+def dashboard():
+    """
+    Główny panel terapeuty (zbliżony układem do widoku pracownika u administratora):
+    - zakładka 'visits': nadchodzące wizyty (7 dni) z opcją odwołania (pełny zwrot pacjentowi)
+    - zakładka 'completed': zakończone wizyty + rozliczanie płatności na miejscu
+    - zakładka 'schedule': interaktywny kalendarz grafiku i zarządzanie dniami
+    - zakładka 'wallet': wirtualne saldo terapeuty i historia transakcji
+    """
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        flash("Nie znaleziono aktywnego profilu terapeuty.", "danger")
+        return redirect(url_for("auth.login"))
+
+    ensure_therapist_wallet_ready(therapist.therapist_id)
+
+    active_tab = request.args.get("tab", "visits")
+    if active_tab not in {"visits", "completed", "schedule", "wallet"}:
+        active_tab = "visits"
+
+    today = date.today()
+    year = request.args.get("year", default=today.year, type=int)
+    month = request.args.get("month", default=today.month, type=int)
+    if not (1 <= month <= 12):
+        month = today.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    upcoming_week = get_upcoming_week_grouped(therapist.therapist_id)
+    completed_visits = get_therapist_completed_visits(therapist.therapist_id)
+    calendar_data = build_therapist_month_calendar(
+        therapist=therapist,
+        year=year,
+        month=month,
+        selected_day_str=selected_day,
+    )
+    wallet_transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+
+    return render_template(
+        "therapist/dashboard.html",
+        therapist=therapist,
+        active_tab=active_tab,
+        upcoming_week=upcoming_week,
+        completed_visits=completed_visits,
+        calendar_data=calendar_data,
+        schedule_rules=CLINIC_SCHEDULE_TABLE,
+        wallet_balance=f"{Decimal(therapist.balance):.2f}",
+        wallet_transactions=wallet_transactions,
+    )
+
+
+@therapist_bp.route("/schedule/manage", methods=["GET", "POST"])
+@login_required
+@role_required("therapist")
+def manage_schedule():
+    """Ustawianie dostępnych godzin pracy terapeuty z blokadą minionych godzin dzisiejszego dnia."""
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    today = date.today()
+    year = request.args.get("year", default=today.year, type=int)
+    month = request.args.get("month", default=today.month, type=int)
+    if not (1 <= month <= 12):
+        month = today.month
+
+    today_constraints = get_today_schedule_constraints()
+    hour_choices = get_hour_choices()
+
+    form = ManageScheduleForm()
+    form.start_hour.choices = hour_choices[:-1]
+    form.end_hour.choices = hour_choices[1:]
+
+    if request.method == "GET":
+        default_start = CLINIC_SCHEDULE_TABLE["default_shift_start_hour"]
+        prefill_day = request.args.get("day", "").strip()
+        if prefill_day:
+            try:
+                parsed_prefill = date.fromisoformat(prefill_day)
+                if parsed_prefill > today or (
+                    parsed_prefill == today and today_constraints["can_schedule_today"]
+                ):
+                    form.selected_dates.data = prefill_day
+                    if parsed_prefill == today:
+                        default_start = max(
+                            default_start, today_constraints["earliest_today_start_hour"]
+                        )
+            except ValueError:
+                pass
+
+        form.start_hour.data = default_start
+        form.end_hour.data = max(
+            default_start + 1, CLINIC_SCHEDULE_TABLE["default_shift_end_hour"]
+        )
+
+    if form.validate_on_submit():
+        selected_dates = form.parse_selected_dates()
+        try:
+            ok, msg = save_therapist_schedule_for_days(
+                therapist_id=therapist.therapist_id,
+                selected_dates=selected_dates,
+                start_hour=form.start_hour.data,
+                end_hour=form.end_hour.data,
+            )
+            if ok:
+                flash(msg, "success")
+                first_date = min(selected_dates)
+                return redirect(
+                    url_for(
+                        "therapist.dashboard",
+                        tab="schedule",
+                        year=first_date.year,
+                        month=first_date.month,
+                        day=first_date.isoformat(),
+                    )
+                )
+            flash(msg, "danger")
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash("Wystąpił błąd bazy danych podczas zapisywania grafiku.", "danger")
+
+    calendar_data = build_therapist_month_calendar(
+        therapist=therapist,
+        year=year,
+        month=month,
+        selected_day_str=None,
+    )
+
+    return render_template(
+        "therapist/manage_schedule.html",
+        therapist=therapist,
+        form=form,
+        calendar_data=calendar_data,
+        schedule_rules=CLINIC_SCHEDULE_TABLE,
+        specializations_table=SPECIALIZATIONS_TABLE,
+        today_constraints=today_constraints,
+    )
+
+
+@therapist_bp.route("/schedule/cancel-day", methods=["POST"])
+@login_required
+@role_required("therapist")
+def cancel_day_route():
+    """Odwołuje cały dzień pracy terapeuty i automatycznie zwraca środki opłaconym pacjentom."""
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    work_date_str = request.form.get("work_date", "").strip()
+    try:
+        work_date = date.fromisoformat(work_date_str)
+    except ValueError:
+        flash("Nieprawidłowa data dnia do odwołania.", "danger")
+        return redirect(url_for("therapist.dashboard", tab="schedule"))
+
+    try:
+        ok, msg = cancel_therapist_day(therapist.therapist_id, work_date)
+        flash(msg, "success" if ok else "warning")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd podczas odwoływania dnia pracy.", "danger")
+
+    return redirect(
+        url_for(
+            "therapist.dashboard",
+            tab="schedule",
+            year=work_date.year,
+            month=work_date.month,
+            day=work_date.isoformat(),
+        )
+    )
+
+
+@therapist_bp.route("/reservations/<int:reservation_id>/cancel", methods=["POST"])
+@login_required
+@role_required("therapist")
+def cancel_reservation_route(reservation_id: int):
+    """Odwołuje pojedynczą wizytę z konta terapeuty i zwraca pełną kwotę pacjentowi."""
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    return_tab = request.form.get("return_tab", "visits")
+    work_date_str = request.form.get("work_date", "").strip()
+
+    try:
+        ok, msg = cancel_single_reservation(therapist.therapist_id, reservation_id)
+        flash(msg, "success" if ok else "warning")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd podczas odwoływania wizyty.", "danger")
+
+    if return_tab == "schedule" and work_date_str:
+        try:
+            d = date.fromisoformat(work_date_str)
+            return redirect(
+                url_for(
+                    "therapist.dashboard",
+                    tab="schedule",
+                    year=d.year,
+                    month=d.month,
+                    day=d.isoformat(),
+                )
+            )
+        except ValueError:
+            pass
+
+    return redirect(url_for("therapist.dashboard", tab="visits"))
+
+
+@therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
+@login_required
+@role_required("therapist")
+def settle_onsite_route(reservation_id: int):
+    """Potwierdza uregulowanie płatności na miejscu po odbyciu wizyty."""
+    therapist = _get_logged_in_therapist()
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    try:
+        ok, msg = settle_on_site_payment(therapist.therapist_id, reservation_id)
+        flash(msg, "success" if ok else "danger")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd podczas rozliczania płatności na miejscu.", "danger")
+
+    return redirect(url_for("therapist.dashboard", tab="completed"))

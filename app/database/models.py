@@ -13,8 +13,11 @@ def utc_now() -> datetime:
     return datetime.now(timezone.utc).replace(tzinfo=None)
 
 
+# ==============================================================================
+# 1. UŻYTKOWNICY SYSTEMU (ADMINISTRATOR, PACJENCI, TERAPEUCI)
+# ==============================================================================
 class User(UserMixin, db.Model):
-    """Encja użytkowników systemu (konta logowania administratora, pacjentów i terapeutów)."""
+    """Główna tabela kont logowania wszystkich użytkowników aplikacji."""
 
     __tablename__ = "users"
 
@@ -23,11 +26,11 @@ class User(UserMixin, db.Model):
     password_hash = db.Column(db.String(255), nullable=False)
     first_name = db.Column(db.String(100), nullable=False)
     last_name = db.Column(db.String(100), nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
-    # Relacje 1 do 0..1 z kontem pacjenta oraz kontem terapeuty
+    # Relacje 1:1 z profilami ról (pacjent oraz terapeuta)
     patient = db.relationship(
         "Patient",
         back_populates="user",
@@ -42,13 +45,15 @@ class User(UserMixin, db.Model):
     )
 
     def get_id(self) -> str:
-        """Wymagane przez Flask-Login, ponieważ klucz główny nazywa się user_id."""
+        """Identyfikator wymagany przez bibliotekę Flask-Login."""
         return str(self.user_id)
 
     def set_password(self, raw_password: str) -> None:
+        """Zapisuje bezpieczny skrót (hash) hasła użytkownika."""
         self.password_hash = generate_password_hash(raw_password)
 
     def check_password(self, raw_password: str) -> bool:
+        """Weryfikuje podane hasło z zapisanym w bazie hashem."""
         return check_password_hash(self.password_hash, raw_password)
 
     @property
@@ -70,9 +75,10 @@ class User(UserMixin, db.Model):
 
     @property
     def roles(self) -> list[str]:
+        """Zwraca listę aktywnych ról przypisanych do konta."""
         if self.is_admin:
             return ["admin"]
-        assigned_roles = []
+        assigned_roles: list[str] = []
         if self.is_patient:
             assigned_roles.append("patient")
         if self.is_therapist:
@@ -85,18 +91,24 @@ class User(UserMixin, db.Model):
         return f"<User user_id={self.user_id} email={self.email!r}>"
 
 
+# ==============================================================================
+# 2. PROFIL PACJENTA ORAZ PROFIL TERAPEUTY
+# ==============================================================================
 class Patient(db.Model):
-    """Encja profilu pacjenta powiązana z kontem użytkownika."""
+    """Profil pacjenta przechowujący dane kontaktowe oraz wirtualne saldo."""
 
     __tablename__ = "patients"
 
     patient_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.user_id"), unique=True, nullable=False)
     balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
+    phone_number = db.Column(db.String(20), nullable=True)
+    birth_date = db.Column(db.Date, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
+    # Relacje z użytkownikiem, wizytami, płatnościami i historią portfela
     user = db.relationship("User", back_populates="patient")
     reservations = db.relationship("Reservation", back_populates="patient", lazy="select")
     payments = db.relationship("Payment", back_populates="patient", lazy="select")
@@ -107,9 +119,12 @@ class Patient(db.Model):
         lazy="select",
     )
 
+    def __repr__(self) -> str:
+        return f"<Patient patient_id={self.patient_id} user_id={self.user_id}>"
+
 
 class Therapist(db.Model):
-    """Encja profilu terapeuty / lekarza powiązana z kontem użytkownika."""
+    """Profil terapeuty / lekarza wraz z numerem licencji i wirtualnym saldem."""
 
     __tablename__ = "therapists"
 
@@ -121,19 +136,23 @@ class Therapist(db.Model):
         unique=True,
     )
     license_number = db.Column(db.String(50), nullable=False, unique=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
+    # Relacje z kontem użytkownika, grafikiem, specjalizacjami oraz księgą transakcji
     user = db.relationship("User", back_populates="therapist")
-    schedules = db.relationship(
-        "Schedule",
-        back_populates="therapist",
-        lazy="select",
-    )
+    schedules = db.relationship("Schedule", back_populates="therapist", lazy="select")
     therapist_specializations = db.relationship(
         "TherapistSpecialization",
         back_populates="therapist",
+        lazy="select",
+    )
+    wallet_transactions = db.relationship(
+        "WalletTransaction",
+        back_populates="therapist",
+        order_by="WalletTransaction.created_at.desc(), WalletTransaction.transaction_id.desc()",
         lazy="select",
     )
 
@@ -141,16 +160,19 @@ class Therapist(db.Model):
         return f"<Therapist therapist_id={self.therapist_id} license={self.license_number!r}>"
 
 
+# ==============================================================================
+# 3. SPECJALIZACJE ORAZ CENNIK USŁUG TERAPEUTÓW
+# ==============================================================================
 class Specialization(db.Model):
-    """Słownik specjalizacji medycznych i terapeutycznych oferowanych przez klinikę."""
+    """Słownik specjalizacji oferowanych w klinice."""
 
     __tablename__ = "specializations"
 
     specialization_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     name = db.Column(db.String(100), nullable=False, unique=True)
     description = db.Column(db.Text, nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     therapist_specializations = db.relationship(
@@ -164,7 +186,7 @@ class Specialization(db.Model):
 
 
 class TherapistSpecialization(db.Model):
-    """Tabela łącząca terapeutów ze specjalizacjami wraz z indywidualną ceną usługi."""
+    """Tabela łącząca terapeutę ze specjalizacją oraz ceną pojedynczej wizyty."""
 
     __tablename__ = "therapist_specializations"
 
@@ -180,8 +202,8 @@ class TherapistSpecialization(db.Model):
         nullable=False,
     )
     price = db.Column(db.Numeric(10, 2), nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     __table_args__ = (
@@ -193,25 +215,15 @@ class TherapistSpecialization(db.Model):
     )
 
     therapist = db.relationship("Therapist", back_populates="therapist_specializations")
-    specialization = db.relationship(
-        "Specialization",
-        back_populates="therapist_specializations",
-    )
-    reservations = db.relationship(
-        "Reservation",
-        back_populates="therapist_specialization",
-        lazy="select",
-    )
-
-    def __repr__(self) -> str:
-        return (
-            f"<TherapistSpecialization id={self.therapist_specialization_id} "
-            f"therapist_id={self.therapist_id} specialization_id={self.specialization_id}>"
-        )
+    specialization = db.relationship("Specialization", back_populates="therapist_specializations")
+    reservations = db.relationship("Reservation", back_populates="therapist_specialization", lazy="select")
 
 
+# ==============================================================================
+# 4. GRAFIK PRACY TERAPEUTÓW ORAZ REZERWACJE WIZYT
+# ==============================================================================
 class Schedule(db.Model):
-    """Harmonogram dostępności (bloki czasowe pracy) danego terapeuty."""
+    """Bloki godzinowe dostępności terapeuty (uwaga: nazwa tabeli w liczbie pojedynczej 'schedule')."""
 
     __tablename__ = "schedule"
 
@@ -223,26 +235,16 @@ class Schedule(db.Model):
     )
     start_at = db.Column(db.DateTime, nullable=False)
     end_at = db.Column(db.DateTime, nullable=False)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     therapist = db.relationship("Therapist", back_populates="schedules")
-    reservations = db.relationship(
-        "Reservation",
-        back_populates="schedule",
-        lazy="select",
-    )
-
-    def __repr__(self) -> str:
-        return (
-            f"<Schedule schedule_id={self.schedule_id} "
-            f"therapist_id={self.therapist_id} {self.start_at} - {self.end_at}>"
-        )
+    reservations = db.relationship("Reservation", back_populates="schedule", lazy="select")
 
 
 class Reservation(db.Model):
-    """Rezerwacje terminów wizyt pacjentów wraz z 15-minutową blokadą PENDING."""
+    """Rezerwacje terminów wizyt wraz z obsługą 15-minutowej blokady PENDING i anulowań."""
 
     __tablename__ = "reservations"
 
@@ -275,7 +277,7 @@ class Reservation(db.Model):
 
     @property
     def is_hold_active(self) -> bool:
-        """Zwraca True, jeśli rezerwacja jest w statusie PENDING i nie minęło 15 minut."""
+        """Sprawdza, czy 15-minutowa rezerwacja tymczasowa jest nadal ważna."""
         return (
             self.is_active
             and self.status == "PENDING"
@@ -284,8 +286,11 @@ class Reservation(db.Model):
         )
 
 
+# ==============================================================================
+# 5. PŁATNOŚCI ORAZ KSIĘGA TRANSAKCJI WIRTUALNYCH PORTFELI
+# ==============================================================================
 class Payment(db.Model):
-    """Próby płatności oraz rozliczenia przypisane do rezerwacji pacjenta."""
+    """Próby autoryzacji płatności (BLIK, KARTA, NA MIEJSCU) dla danej rezerwacji."""
 
     __tablename__ = "payments"
 
@@ -308,12 +313,13 @@ class Payment(db.Model):
 
 
 class WalletTransaction(db.Model):
-    """Historia wszystkich operacji finansowych na wirtualnym koncie pacjenta."""
+    """Wspólna księga operacji finansowych na kontach pacjentów oraz terapeutów."""
 
     __tablename__ = "wallet_transactions"
 
     transaction_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=True)
+    therapist_id = db.Column(db.Integer, db.ForeignKey("therapists.therapist_id"), nullable=True)
     reservation_id = db.Column(db.Integer, db.ForeignKey("reservations.reservation_id"), nullable=True)
     payment_id = db.Column(db.Integer, db.ForeignKey("payments.payment_id"), nullable=True)
     transaction_type = db.Column(db.String(30), nullable=False)
@@ -324,5 +330,6 @@ class WalletTransaction(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
     patient = db.relationship("Patient", back_populates="wallet_transactions")
+    therapist = db.relationship("Therapist", back_populates="wallet_transactions")
     reservation = db.relationship("Reservation")
     payment = db.relationship("Payment")

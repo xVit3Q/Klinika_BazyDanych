@@ -146,9 +146,19 @@ def save_therapist_schedule_for_days(
         )
 
     if today in selected_dates:
-        today_end_dt = datetime.combine(today, time(hour=end_hour, minute=0))
-        if today_end_dt <= now:
-            return False, "Wybrane godziny pracy na dzisiejszy dzień już minęły."
+        constraints = get_today_schedule_constraints()
+        if not constraints["can_schedule_today"]:
+            return (
+                False,
+                "Dzisiejszy dzień pracy dobiegł końca — nie można już dodać godzin na dzisiaj.",
+            )
+        earliest_h = constraints["earliest_today_start_hour"]
+        if start_hour < earliest_h:
+            return (
+                False,
+                f"Dla dzisiejszego dnia (aktualna godzina: {constraints['current_time_str']}) "
+                f"najwcześniejsza możliwa godzina rozpoczęcia pracy to {earliest_h:02d}:00.",
+            )
 
     release_expired_pending_reservations(commit=False)
 
@@ -443,6 +453,22 @@ def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
 
     return grouped_days
 
+def get_today_schedule_constraints() -> dict[str, Any]:
+
+    now = datetime.now()
+    min_h = CLINIC_SCHEDULE_TABLE["work_day_start_hour"]
+    max_h = CLINIC_SCHEDULE_TABLE["work_day_end_hour"]
+
+    # Najbliższa pełna godzina w przyszłości (np. 14:00 -> 15, 14:35 -> 15)
+    earliest_today_start = max(min_h, now.hour + 1)
+    can_schedule_today = earliest_today_start < max_h
+
+    return {
+        "today_iso": now.date().isoformat(),
+        "current_time_str": now.strftime("%H:%M"),
+        "earliest_today_start_hour": earliest_today_start,
+        "can_schedule_today": can_schedule_today,
+    }
 
 def build_therapist_month_calendar(
     therapist: Therapist,
@@ -616,3 +642,65 @@ def build_therapist_month_calendar(
         "weeks": weeks_data,
         "selected_day": selected_day_info,
     }
+def get_therapist_completed_visits(therapist_id: int, limit: int = 40) -> list[dict[str, Any]]:
+    """
+    Pobiera zakończone wizyty terapeuty (end_at < now, status == 'CONFIRMED')
+    wraz z informacją o statusie płatności (opłacona online vs do rozliczenia na miejscu).
+    """
+    now = datetime.now()
+    stmt = (
+        db.select(Reservation)
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+            Reservation.end_at < now,
+        )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.patient).joinedload(Patient.user),
+            joinedload(Reservation.payments),
+        )
+        .order_by(Reservation.start_at.desc())
+        .limit(limit)
+    )
+    rows = list(db.session.scalars(stmt).unique().all())
+
+    result: list[dict[str, Any]] = []
+    for res in rows:
+        day_obj = res.start_at.date()
+        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
+        paid_online = any(p.status == "PAID" for p in res.payments)
+        paid_on_site = any(p.status == "PAID_ON_SITE" for p in res.payments)
+        pending_on_site = any(p.status == "PAY_ON_SITE" for p in res.payments)
+
+        if paid_online:
+            payment_status_label = "Opłacona online"
+            payment_badge = "success"
+        elif paid_on_site:
+            payment_status_label = "Opłacona na miejscu"
+            payment_badge = "success"
+        elif pending_on_site:
+            payment_status_label = "Oczekuje na rozliczenie w recepcji"
+            payment_badge = "warning"
+        else:
+            payment_status_label = "Rozliczona"
+            payment_badge = "info"
+
+        result.append(
+            {
+                "reservation_id": res.reservation_id,
+                "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                "specialization_name": res.therapist_specialization.specialization.name,
+                "patient_name": res.patient.user.full_name if res.patient and res.patient.user else f"Pacjent #{res.patient_id}",
+                "price_formatted": f"{Decimal(res.price_at_booking):.2f} PLN",
+                "payment_status_label": payment_status_label,
+                "payment_badge": payment_badge,
+                "can_settle_on_site": pending_on_site,
+            }
+        )
+    return result

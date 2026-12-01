@@ -1,0 +1,208 @@
+{% extends "base.html" %}
+
+{% block title %}Ustaw godziny pracy — {{ therapist.user.full_name }}{% endblock %}
+
+{% block content %}
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Ustaw godziny pracy — {{ therapist.user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Dla dzisiejszego dnia ({{ today_constraints.today_iso }}, godz. {{ today_constraints.current_time_str }})
+                najwcześniejsza godzina rozpoczęcia to <strong>{{ '%02d:00' % today_constraints.earliest_today_start_hour }}</strong>.
+                Dla przyszłych dni dostępny jest pełny zakres godzin.
+            </p>
+        </div>
+        <a href="{{ url_for('therapist.dashboard', tab='schedule', year=calendar_data.year, month=calendar_data.month) }}"
+           class="btn-secondary btn-inline">
+            &larr; Wróć do grafiku
+        </a>
+    </div>
+
+    <div class="calendar-nav-bar">
+        {% if calendar_data.can_go_prev %}
+            <a href="{{ url_for('therapist.manage_schedule', year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                &larr; Poprzedni miesiąc
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
+        {% endif %}
+
+        <div class="calendar-month-title">
+            {{ calendar_data.month_name }} {{ calendar_data.year }}
+        </div>
+
+        {% if calendar_data.can_go_next %}
+            <a href="{{ url_for('therapist.manage_schedule', year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm" style="text-decoration: none;">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
+    </div>
+
+    <div class="calendar-grid" id="schedulePickerGrid">
+        <div class="calendar-weekday">Pon</div>
+        <div class="calendar-weekday">Wt</div>
+        <div class="calendar-weekday">Śr</div>
+        <div class="calendar-weekday">Czw</div>
+        <div class="calendar-weekday">Pt</div>
+        <div class="calendar-weekday">Sob</div>
+        <div class="calendar-weekday">Nd</div>
+
+        {% for week in calendar_data.weeks %}
+            {% for day in week %}
+                {% if day is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% elif day.is_past %}
+                    <div class="calendar-cell picker-day-past">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">Niedostępny</div>
+                    </div>
+                {% else %}
+                    <button type="button"
+                            class="calendar-cell picker-day-btn {% if day.has_schedule %}picker-has-schedule{% endif %}"
+                            data-date="{{ day.iso }}"
+                            data-weekday="{{ day.weekday_index }}">
+                        <div class="picker-cell-top">
+                            <span class="cal-day-num">{{ day.day_number }}</span>
+                            <span class="picker-check">✓</span>
+                        </div>
+                        {% if day.has_schedule %}
+                            <div class="picker-existing-badge">Pracuje: {{ day.shifts | join(', ') }}</div>
+                        {% else %}
+                            <div class="cal-day-label" style="color: var(--muted);">Wolne</div>
+                        {% endif %}
+                    </button>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+    </div>
+
+    <form method="POST" class="picker-controls-box" novalidate>
+        {{ form.hidden_tag() }}
+
+        <div class="picker-selection-bar">
+            <div>
+                <strong>Zaznaczone dni (<span id="selectedCount">0</span>):</strong>
+                <span id="selectedListText" class="text-muted">Kliknij dni w kalendarzu powyżej</span>
+            </div>
+            <div class="action-buttons">
+                <button type="button" id="selectWeekdaysBtn" class="btn-secondary btn-sm">Zaznacz Pn–Pt</button>
+                <button type="button" id="clearSelectionBtn" class="btn-secondary btn-sm">Wyczyść zaznaczenie</button>
+            </div>
+        </div>
+
+        <div id="todayHourNotice" class="alert alert-info" style="margin-bottom: 0.75rem;" hidden>
+            Zaznaczono dzisiejszy dzień — godziny wcześniejsze niż <strong>{{ '%02d:00' % today_constraints.earliest_today_start_hour }}</strong> zostały automatycznie zablokowane.
+        </div>
+
+        <div class="two-cols">
+            <div class="form-group">
+                {{ form.start_hour.label }}
+                {{ form.start_hour(class="form-control", id="startHourSelect") }}
+            </div>
+            <div class="form-group">
+                {{ form.end_hour.label }}
+                {{ form.end_hour(class="form-control", id="endHourSelect") }}
+            </div>
+        </div>
+
+        {{ form.submit(class="btn-primary") }}
+    </form>
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const todayIso = "{{ today_constraints.today_iso }}";
+    const earliestTodayHour = Number("{{ today_constraints.earliest_today_start_hour }}");
+
+    const hiddenInput = document.getElementById("selected_dates");
+    const countSpan = document.getElementById("selectedCount");
+    const listTextSpan = document.getElementById("selectedListText");
+    const todayNotice = document.getElementById("todayHourNotice");
+    const startHourSelect = document.getElementById("startHourSelect");
+    const endHourSelect = document.getElementById("endHourSelect");
+
+    const dayButtons = Array.from(document.querySelectorAll(".picker-day-btn"));
+    const availableDatesSet = new Set(dayButtons.map(btn => btn.dataset.date));
+
+    const selectedDates = new Set(
+        (hiddenInput.value || "")
+            .split(",")
+            .map(s => s.trim())
+            .filter(d => d && availableDatesSet.has(d))
+    );
+
+    function enforceTodayHourLimits() {
+        const includesToday = selectedDates.has(todayIso);
+        todayNotice.hidden = !includesToday;
+
+        let firstValidStart = null;
+        Array.from(startHourSelect.options).forEach(opt => {
+            const h = parseInt(opt.value, 10);
+            const shouldDisable = includesToday && h < earliestTodayHour;
+            opt.disabled = shouldDisable;
+            if (!shouldDisable && firstValidStart === null) {
+                firstValidStart = h;
+            }
+        });
+
+        const currentStart = parseInt(startHourSelect.value, 10);
+        if (includesToday && currentStart < earliestTodayHour && firstValidStart !== null) {
+            startHourSelect.value = String(firstValidStart);
+            if (parseInt(endHourSelect.value, 10) <= firstValidStart) {
+                const nextEnd = Math.min(22, firstValidStart + 4);
+                endHourSelect.value = String(nextEnd);
+            }
+        }
+    }
+
+    function syncUI() {
+        const sorted = Array.from(selectedDates).sort();
+        hiddenInput.value = sorted.join(",");
+        countSpan.textContent = sorted.length;
+
+        if (sorted.length === 0) {
+            listTextSpan.textContent = "Kliknij dni w kalendarzu powyżej";
+            listTextSpan.classList.add("text-muted");
+        } else {
+            listTextSpan.textContent = sorted.map(iso => iso.slice(8, 10) + "." + iso.slice(5, 7)).join(", ");
+            listTextSpan.classList.remove("text-muted");
+        }
+
+        dayButtons.forEach(btn => {
+            btn.classList.toggle("picker-selected", selectedDates.has(btn.dataset.date));
+        });
+
+        enforceTodayHourLimits();
+    }
+
+    dayButtons.forEach(btn => {
+        btn.addEventListener("click", function () {
+            const d = this.dataset.date;
+            if (selectedDates.has(d)) selectedDates.delete(d);
+            else selectedDates.add(d);
+            syncUI();
+        });
+    });
+
+    document.getElementById("selectWeekdaysBtn").addEventListener("click", function () {
+        dayButtons.forEach(btn => {
+            const wd = parseInt(btn.dataset.weekday, 10);
+            if (wd >= 0 && wd <= 4) selectedDates.add(btn.dataset.date);
+        });
+        syncUI();
+    });
+
+    document.getElementById("clearSelectionBtn").addEventListener("click", function () {
+        selectedDates.clear();
+        syncUI();
+    });
+
+    syncUI();
+});
+</script>
+{% endblock %}
