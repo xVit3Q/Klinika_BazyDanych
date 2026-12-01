@@ -68,6 +68,7 @@ def register_patient(
             is_active=True,
         )
         db.session.add(new_patient)
+        from app.web.services.payment_service import initialize_patient_wallet
         db.session.commit()
     except IntegrityError:
         db.session.rollback()

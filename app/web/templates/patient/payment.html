@@ -1,0 +1,485 @@
+{% extends "base.html" %}
+
+{% block title %}Płatność za wizytę — KlinikaMed{% endblock %}
+
+{% block content %}
+{# ============================================================================
+   NAGŁÓWEK OKNA PŁATNOŚCI Z LICZNIKIEM 15-MINUTOWEJ BLOKADY I SALDEM
+   ============================================================================ #}
+<section class="card">
+    <div class="section-header">
+        <div>
+            <h1>Opłacenie rezerwacji wizyty</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Termin został tymczasowo zablokowany dla Ciebie do godziny <strong>{{ booking.hold_expires_at_str }}</strong>.
+            </p>
+        </div>
+
+        <div class="payment-header-badges">
+            <div class="timer-box">
+                <span class="timer-box-label">Czas na dokończenie płatności</span>
+                <span id="paymentCountdown" class="timer-box-value">--:--</span>
+            </div>
+            <div class="wallet-balance-card">
+                <span class="wallet-balance-label">Twoje wirtualne saldo</span>
+                <span class="wallet-balance-value">{{ wallet_balance }} PLN</span>
+            </div>
+        </div>
+    </div>
+</section>
+
+{# ============================================================================
+   PODSUMOWANIE WYBRANEJ WIZYTY
+   ============================================================================ #}
+<section class="card">
+    <h2>Szczegóły rezerwacji</h2>
+    <div class="booking-summary-grid">
+        <div class="summary-item">
+            <span class="summary-label">Terapeuta</span>
+            <strong>{{ booking.therapist_name }}</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Specjalizacja</span>
+            <strong>{{ booking.specialization_name }}</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Termin wizyty</span>
+            <strong>{{ booking.weekday }}, {{ booking.date_str }} ({{ booking.time_range }})</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Kwota do zapłaty</span>
+            <strong class="summary-price">{{ booking.price_formatted }} PLN</strong>
+        </div>
+    </div>
+</section>
+
+{# ============================================================================
+   WYBÓR METODY PŁATNOŚCI (BLIK / KARTA / NA MIEJSCU)
+   ============================================================================ #}
+<section class="card">
+    <h2>Wybierz metodę płatności</h2>
+    <p class="subtitle">
+        Zamknięcie tego okna nie anuluje rezerwacji — możesz wrócić do płatności w dowolnej chwili przed upływem 15 minut.
+    </p>
+
+    <div class="payment-methods-grid">
+        <button type="button" class="payment-method-card" data-method="BLIK">
+            <div class="method-title">Płatność BLIK</div>
+            <div class="method-desc">Wygeneruj 4-cyfrowy kod BLIK i przepisz go poniżej.</div>
+        </button>
+
+        <button type="button" class="payment-method-card" data-method="CARD">
+            <div class="method-title">Płatność kartą</div>
+            <div class="method-desc">Autoryzacja 6-cyfrowym kodem jednorazowym.</div>
+        </button>
+
+        <button type="button" class="payment-method-card" data-method="ON_SITE">
+            <div class="method-title">Płatność na miejscu</div>
+            <div class="method-desc">Potwierdź wizytę teraz i zapłać w recepcji przed wizytą.</div>
+        </button>
+    </div>
+
+    {# Sekcja wpisywania 4 cyfr BLIK lub 6 cyfr Karty #}
+    <div id="codeEntrySection" class="payment-step-box" hidden>
+        <div class="section-header" style="margin-bottom: 0.75rem;">
+            <div>
+                <h3 id="codeEntryTitle" style="margin-bottom: 0.15rem;">Wprowadź kod płatności</h3>
+                <p id="codeEntryHint" class="subtitle" style="margin-bottom: 0;">
+                    Przepisz wygenerowany kod otrzymany w oknie autoryzacji.
+                </p>
+            </div>
+            <button type="button" id="reopenCodePopupBtn" class="btn-secondary btn-sm">
+                Pokaż wygenerowany kod
+            </button>
+        </div>
+
+        <div id="digitInputsContainer" class="digit-inputs-row"></div>
+
+        <p id="codeValidationHint" class="field-error" style="text-align: center; margin-top: 0.5rem;" hidden></p>
+
+        <div style="max-width: 340px; margin: 1.25rem auto 0 auto;">
+            <button type="button" id="submitCodePaymentBtn" class="btn-primary">
+                Potwierdź płatność ({{ booking.price_formatted }} PLN)
+            </button>
+        </div>
+    </div>
+
+    {# Sekcja potwierdzenia Płatności na miejscu #}
+    <div id="onSiteSection" class="payment-step-box" hidden>
+        <h3>Płatność na miejscu w klinice</h3>
+        <p class="subtitle" style="margin-bottom: 1rem;">
+            Twoje wirtualne saldo (<strong>{{ wallet_balance }} PLN</strong>) nie zostanie teraz obciążone.
+            Opłatę w wysokości <strong>{{ booking.price_formatted }} PLN</strong> uregulujesz w recepcji kliniki przed rozpoczęciem wizyty.
+        </p>
+        <div style="max-width: 340px; margin: 0 auto;">
+            <button type="button" id="submitOnSiteBtn" class="btn-primary">
+                Potwierdź rezerwację (płatność na miejscu)
+            </button>
+        </div>
+    </div>
+
+    <div style="margin-top: 1.5rem; display: flex; justify-content: space-between; align-items: center; flex-wrap: wrap; gap: 0.75rem;">
+        <a href="{{ url_for('patient.dashboard') }}" class="btn-secondary btn-inline" style="text-decoration: none;">
+            &larr; Wróć do panelu pacjenta (zostaw rezerwację aktywną)
+        </a>
+
+        <form method="POST"
+              action="{{ url_for('patient.cancel_pending_hold', reservation_id=booking.reservation_id) }}"
+              data-confirm="Czy na pewno chcesz zrezygnować z wizyty i zwolnić ten termin?"
+              onsubmit="return confirm(this.dataset.confirm);">
+            <button type="submit" class="btn-danger btn-sm">Zrezygnuj z rezerwacji</button>
+        </form>
+    </div>
+</section>
+
+{# ============================================================================
+   POPUP 1: SYMULACJA KODU OTRZYMANEGO Z APLIKACJI BANKOWEJ / SMS (BLIK / KARTA)
+   ============================================================================ #}
+<div id="generatedCodeModal" class="modal-overlay" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true" aria-labelledby="genCodeTitle">
+        <div class="modal-top-bar">
+            <span id="genCodeTag" class="modal-subtitle-tag">Powiadomienie autoryzacyjne</span>
+            <button type="button" id="closeGenCodeModalBtn" class="modal-close-btn">&times; Zamknij</button>
+        </div>
+
+        <h3 id="genCodeTitle">Twój kod płatności</h3>
+        <p class="subtitle" style="margin-bottom: 0.75rem;">
+            Przepisz poniższy kod do formularza w głównym oknie płatności:
+        </p>
+
+        <div id="generatedCodeDisplay" class="generated-code-banner">----</div>
+
+        <p style="font-size: 0.85rem; color: var(--muted); text-align: center; margin-bottom: 1rem;">
+            Kod jest jednorazowy i ważny wyłącznie dla tej próby płatności.
+        </p>
+
+        <button type="button" id="confirmReadCodeBtn" class="btn-primary">
+            Przepisz kod
+        </button>
+    </div>
+</div>
+
+{# ============================================================================
+   EKRAN ŁADOWANIA (~2 SEKUNDY): "PRZETWARZANIE PŁATNOŚCI..."
+   ============================================================================ #}
+<div id="processingOverlay" class="modal-overlay" hidden>
+    <div class="modal-box" style="text-align: center; padding: 2.25rem 1.5rem;">
+        <div class="payment-spinner"></div>
+        <h3 style="margin-top: 1rem; margin-bottom: 0.35rem;">Przetwarzanie płatności...</h3>
+        <p class="subtitle" style="margin-bottom: 0;">
+            Trwa weryfikacja kodu oraz autoryzacja transakcji. Prosimy nie zamykać okna.
+        </p>
+    </div>
+</div>
+
+{# ============================================================================
+   POPUP 2: POMYŚLNA PŁATNOŚĆ I POTWIERDZENIE REZERWACJI
+   ============================================================================ #}
+<div id="successPaymentModal" class="modal-overlay" hidden>
+    <div class="modal-box modal-box-wide" role="dialog" aria-modal="true">
+        <div class="success-icon-circle">✓</div>
+        <h3 id="successHeadline" style="text-align: center; color: var(--success-text);">
+            Pomyślnie zarezerwowano wizytę
+        </h3>
+
+        <div class="modal-summary">
+            <p>Terapeuta: <strong id="resTherapist"></strong></p>
+            <p>Specjalizacja: <strong id="resSpec"></strong></p>
+            <p>Data wizyty: <strong id="resDate"></strong> (<span id="resWeekday"></span>)</p>
+            <p>Godzina wizyty: <strong id="resTime"></strong></p>
+            <p>Metoda rozliczenia: <strong id="resMethod"></strong></p>
+            <p>Kwota pobrana z salda: <strong id="resCharged"></strong> PLN</p>
+            <p>Aktualne saldo po transakcji: <strong id="resNewBalance"></strong> PLN</p>
+        </div>
+
+        <a href="{{ url_for('patient.dashboard') }}" class="btn-primary btn-link">
+            Przejdź do moich wizyt
+        </a>
+    </div>
+</div>
+
+{# ============================================================================
+   POPUP 3: PŁATNOŚĆ NIE POWIODŁA SIĘ ("WRÓĆ DO PŁATNOŚCI" / "ZAMKNIJ")
+   ============================================================================ #}
+<div id="failedPaymentModal" class="modal-overlay" hidden>
+    <div class="modal-box" role="dialog" aria-modal="true">
+        <div class="fail-icon-circle">!</div>
+        <h3 style="text-align: center; color: var(--danger-text);">Płatność nie powiodła się</h3>
+
+        <div class="modal-summary">
+            <p id="failedReasonText" style="font-weight: 600; color: var(--danger-text);"></p>
+            <p id="failedHoldNote" style="font-size: 0.9rem; color: var(--muted); margin-top: 0.5rem;">
+                Twoja tymczasowa rezerwacja terminu pozostaje aktywna do momentu upływu 15 minut. Możesz ponowić próbę teraz lub wrócić później.
+            </p>
+        </div>
+
+        <div class="modal-actions">
+            <button type="button" id="retryPaymentBtn" class="btn-primary">Wróć do płatności</button>
+            <a href="{{ url_for('patient.dashboard') }}" class="btn-secondary btn-link">Zamknij</a>
+        </div>
+    </div>
+</div>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const generateCodeUrl = "{{ url_for('patient.generate_payment_code', reservation_id=booking.reservation_id) }}";
+    const processPaymentUrl = "{{ url_for('patient.process_payment', reservation_id=booking.reservation_id) }}";
+    const dashboardUrl = "{{ url_for('patient.dashboard') }}";
+    const processingDelayMs = Number("{{ sim_config.processing_delay_ms }}") || 2000;
+    let remainingSeconds = Number("{{ booking.remaining_seconds }}") || 0;
+
+    let selectedMethod = null;
+    let currentPaymentId = null;
+    let currentCodeLength = 0;
+    let isExpired = false;
+
+    const countdownEl = document.getElementById("paymentCountdown");
+    const methodCards = document.querySelectorAll(".payment-method-card");
+    const codeEntrySection = document.getElementById("codeEntrySection");
+    const onSiteSection = document.getElementById("onSiteSection");
+    const codeEntryTitle = document.getElementById("codeEntryTitle");
+    const codeEntryHint = document.getElementById("codeEntryHint");
+    const digitContainer = document.getElementById("digitInputsContainer");
+    const codeValidationHint = document.getElementById("codeValidationHint");
+
+    const generatedCodeModal = document.getElementById("generatedCodeModal");
+    const generatedCodeDisplay = document.getElementById("generatedCodeDisplay");
+    const genCodeTitle = document.getElementById("genCodeTitle");
+    const genCodeTag = document.getElementById("genCodeTag");
+    const closeGenCodeModalBtn = document.getElementById("closeGenCodeModalBtn");
+    const confirmReadCodeBtn = document.getElementById("confirmReadCodeBtn");
+    const reopenCodePopupBtn = document.getElementById("reopenCodePopupBtn");
+
+    const processingOverlay = document.getElementById("processingOverlay");
+    const successPaymentModal = document.getElementById("successPaymentModal");
+    const failedPaymentModal = document.getElementById("failedPaymentModal");
+    const failedReasonText = document.getElementById("failedReasonText");
+    const failedHoldNote = document.getElementById("failedHoldNote");
+    const retryPaymentBtn = document.getElementById("retryPaymentBtn");
+
+    function formatMMSS(sec) {
+        const m = Math.floor(sec / 60);
+        const s = sec % 60;
+        return String(m).padStart(2, "0") + ":" + String(s).padStart(2, "0");
+    }
+
+    countdownEl.textContent = formatMMSS(remainingSeconds);
+    const timerInterval = setInterval(function () {
+        remainingSeconds -= 1;
+        if (remainingSeconds <= 0) {
+            clearInterval(timerInterval);
+            isExpired = true;
+            countdownEl.textContent = "00:00";
+            window.location.href = dashboardUrl;
+            return;
+        }
+        countdownEl.textContent = formatMMSS(remainingSeconds);
+    }, 1000);
+
+    function renderDigitBoxes(length) {
+        digitContainer.innerHTML = "";
+        const inputs = [];
+
+        for (let i = 0; i < length; i++) {
+            const input = document.createElement("input");
+            input.type = "text";
+            input.inputMode = "numeric";
+            input.autocomplete = "one-time-code";
+            input.maxLength = 1;
+            input.className = "code-digit-box";
+            input.setAttribute("aria-label", "Cyfra " + (i + 1));
+
+            input.addEventListener("input", function () {
+                const onlyDigit = this.value.replace(/[^0-9]/g, "");
+                this.value = onlyDigit ? onlyDigit.charAt(0) : "";
+                codeValidationHint.hidden = true;
+                if (this.value && i < length - 1) {
+                    inputs[i + 1].focus();
+                }
+            });
+
+            input.addEventListener("keydown", function (e) {
+                if (e.key === "Backspace") {
+                    if (this.value === "" && i > 0) {
+                        inputs[i - 1].value = "";
+                        inputs[i - 1].focus();
+                        e.preventDefault();
+                    }
+                } else if (e.key === "ArrowLeft" && i > 0) {
+                    inputs[i - 1].focus();
+                } else if (e.key === "ArrowRight" && i < length - 1) {
+                    inputs[i + 1].focus();
+                }
+            });
+
+            input.addEventListener("paste", function (e) {
+                e.preventDefault();
+                const pasted = (e.clipboardData || window.clipboardData)
+                    .getData("text")
+                    .replace(/[^0-9]/g, "");
+                for (let j = 0; j < length && j < pasted.length; j++) {
+                    inputs[j].value = pasted.charAt(j);
+                }
+                const nextFocus = Math.min(pasted.length, length - 1);
+                inputs[nextFocus].focus();
+            });
+
+            digitContainer.appendChild(input);
+            inputs.push(input);
+        }
+    }
+
+    function collectEnteredCode() {
+        const boxes = digitContainer.querySelectorAll(".code-digit-box");
+        let code = "";
+        boxes.forEach(function (box) {
+            code += box.value;
+        });
+        return code;
+    }
+
+    async function requestNewElectronicCode(method) {
+        const response = await fetch(generateCodeUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ method: method })
+        });
+        const data = await response.json();
+
+        if (!response.ok || !data.ok) {
+            if (data.expired) {
+                window.location.href = dashboardUrl;
+                return;
+            }
+            alert(data.message || "Nie udało się wygenerować kodu płatności.");
+            return;
+        }
+
+        currentPaymentId = data.payment_id;
+        currentCodeLength = data.code_length;
+
+        if (method === "BLIK") {
+            genCodeTag.textContent = "Aplikacja bankowa — BLIK";
+            genCodeTitle.textContent = "Wygenerowano 4-cyfrowy kod BLIK";
+            codeEntryTitle.textContent = "Wpisz 4-cyfrowy kod BLIK";
+            codeEntryHint.textContent = "Wprowadź 4 cyfry widoczne w oknie powiadomienia.";
+        } else {
+            genCodeTag.textContent = "Autoryzacja transakcji kartą";
+            genCodeTitle.textContent = "Wygenerowano 6-cyfrowy kod autoryzacji karty";
+            codeEntryTitle.textContent = "Wpisz 6-cyfrowy kod karty";
+            codeEntryHint.textContent = "Wprowadź 6 cyfr widoczne w oknie autoryzacji karty.";
+        }
+
+        renderDigitBoxes(currentCodeLength);
+        onSiteSection.hidden = true;
+        codeEntrySection.hidden = false;
+
+        generatedCodeDisplay.textContent = data.code;
+        generatedCodeModal.hidden = false;
+    }
+
+    methodCards.forEach(function (card) {
+        card.addEventListener("click", function () {
+            if (isExpired) return;
+            const method = this.dataset.method;
+            selectedMethod = method;
+
+            methodCards.forEach(c => c.classList.remove("method-card-active"));
+            this.classList.add("method-card-active");
+            codeValidationHint.hidden = true;
+
+            if (method === "ON_SITE") {
+                currentPaymentId = null;
+                codeEntrySection.hidden = true;
+                onSiteSection.hidden = false;
+            } else {
+                requestNewElectronicCode(method);
+            }
+        });
+    });
+
+    function closeCodePreviewAndFocus() {
+        generatedCodeModal.hidden = true;
+        const firstBox = digitContainer.querySelector(".code-digit-box");
+        if (firstBox) firstBox.focus();
+    }
+
+    closeGenCodeModalBtn.addEventListener("click", closeCodePreviewAndFocus);
+    confirmReadCodeBtn.addEventListener("click", closeCodePreviewAndFocus);
+    reopenCodePopupBtn.addEventListener("click", function () {
+        generatedCodeModal.hidden = false;
+    });
+
+    async function executePaymentWithSimulation(payload) {
+        processingOverlay.hidden = false;
+
+        const minDelayPromise = new Promise(resolve => setTimeout(resolve, processingDelayMs));
+        const fetchPromise = fetch(processPaymentUrl, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(payload)
+        }).then(async res => ({ okHttp: res.ok, body: await res.json() }));
+
+        const [, result] = await Promise.all([minDelayPromise, fetchPromise]);
+        processingOverlay.hidden = true;
+
+        if (result.okHttp && result.body.ok) {
+            clearInterval(timerInterval);
+            const s = result.body.summary;
+            document.getElementById("successHeadline").textContent = s.headline;
+            document.getElementById("resTherapist").textContent = s.therapist_name;
+            document.getElementById("resSpec").textContent = s.specialization_name;
+            document.getElementById("resDate").textContent = s.date_str;
+            document.getElementById("resWeekday").textContent = s.weekday;
+            document.getElementById("resTime").textContent = s.time_range;
+            document.getElementById("resMethod").textContent = s.payment_method_label;
+            document.getElementById("resCharged").textContent = s.amount_charged;
+            document.getElementById("resNewBalance").textContent = s.current_balance;
+            successPaymentModal.hidden = false;
+            return;
+        }
+
+        // Obsługa niepowodzenia płatności
+        failedReasonText.textContent = result.body.message || "Wystąpił błąd podczas walidacji płatności.";
+        if (result.body.expired) {
+            failedHoldNote.textContent = "Limit 15 minut upłynął, a termin został zwolniony.";
+            retryPaymentBtn.hidden = true;
+        } else {
+            failedHoldNote.textContent =
+                "Twoja tymczasowa rezerwacja terminu nadal istnieje do momentu upływu 15 minut. Możesz spróbować ponownie.";
+            retryPaymentBtn.hidden = false;
+        }
+        failedPaymentModal.hidden = false;
+    }
+
+    document.getElementById("submitCodePaymentBtn").addEventListener("click", function () {
+        const enteredCode = collectEnteredCode();
+        if (enteredCode.length !== currentCodeLength) {
+            codeValidationHint.textContent = "Wprowadź wszystkie " + currentCodeLength + " cyfry kodu przed potwierdzeniem.";
+            codeValidationHint.hidden = false;
+            return;
+        }
+
+        executePaymentWithSimulation({
+            method: selectedMethod,
+            payment_id: currentPaymentId,
+            code: enteredCode
+        });
+    });
+
+    document.getElementById("submitOnSiteBtn").addEventListener("click", function () {
+        executePaymentWithSimulation({
+            method: "ON_SITE"
+        });
+    });
+
+    retryPaymentBtn.addEventListener("click", function () {
+        failedPaymentModal.hidden = true;
+        if (selectedMethod === "BLIK" || selectedMethod === "CARD") {
+            // Generujemy świeży jednorazowy kod do kolejnej próby
+            requestNewElectronicCode(selectedMethod);
+        }
+    });
+});
+</script>
+{% endblock %}

@@ -2,7 +2,6 @@ from decimal import Decimal
 
 # ==============================================================================
 # TABELA 1: OGÓLNE PARAMETRY CZASOWE KLINIKI, KALENDARZA I GRAFIKÓW
-# Zmień dowolną wartość tutaj, aby dostosować działanie kalendarza i rezerwacji.
 # ==============================================================================
 CLINIC_SCHEDULE_TABLE = {
     "work_day_start_hour": 6,               # Najwcześniejsza godzina rozpoczęcia pracy (6 = 06:00)
@@ -15,14 +14,12 @@ CLINIC_SCHEDULE_TABLE = {
     "upcoming_visits_days": 7,              # Liczba dni do przodu w widoku wizyt terapeuty
     "default_duration_minutes": 30,         # Domyślny czas trwania wizyty (w minutach)
     "default_visit_price": Decimal("150.00"),  # Domyślna cena wizyty (PLN)
-    "reservation_hold_minutes": 15,         # Czas tymczasowej blokady terminu przed płatnością
+    "reservation_hold_minutes": 15,         # Czas tymczasowej blokady terminu (w minutach)
 }
 
 
 # ==============================================================================
 # TABELA 2: SPECJALIZJE, CZASY TRWANIA WIZYT ORAZ CENY
-# - Zmiana "duration_minutes" od razu przesuwa wolne okna godzinowe dla tej specjalizacji.
-# - Wizyty, które nie mieszczą się przed końcem pracy terapeuty, są automatycznie odrzucane.
 # ==============================================================================
 SPECIALIZATIONS_TABLE = [
     {
@@ -56,9 +53,8 @@ SPECIALIZATIONS_TABLE = [
 # TABELA 3: PROGI KOLORYSTYCZNE KALENDARZA TERAPEUTY (PANEL ADMINA)
 # ==============================================================================
 CALENDAR_STATUS_TABLE = {
-    "green_max_visits": 0,    # 0 wizyt w dniu roboczym -> kolor ZIELONY (brak wizyt)
+    "green_max_visits": 0,    # 0 wizyt w dniu roboczym -> kolor ZIELONY
     "blue_max_visits": 2,     # 1–2 wizyty w dniu roboczym -> kolor NIEBIESKI
-    # Gdy brak wolnych okienek w dniu roboczym -> kolor CZERWONY (w pełni zabookowany)
 }
 
 
@@ -72,13 +68,24 @@ PATIENT_CALENDAR_STATUS_TABLE = {
 
 # ==============================================================================
 # TABELA 5: WYMIARY KALENDARZA PACJENTA (ŁATWE SKALOWANIE ROZMIARU)
-# Zmień poniższe liczby, aby powiększyć lub pomniejszyć kalendarz rezerwacji pacjenta.
 # ==============================================================================
 CALENDAR_UI_TABLE = {
-    "patient_calendar_max_width_px": 1240,  # Szerokość kontenera kalendarza w px (reszta strony ma 980 px)
-    "patient_cell_min_height_px": 115,      # Wysokość pojedynczej kratki dnia w px (wcześniej 82 px)
-    "patient_day_number_font_rem": 1.2,     # Wielkość cyfry dnia (w rem)
-    "patient_status_font_rem": 0.82,        # Wielkość opisu statusu w kratce dnia (w rem)
+    "patient_calendar_max_width_px": 1240,
+    "patient_cell_min_height_px": 115,
+    "patient_day_number_font_rem": 1.2,
+    "patient_status_font_rem": 0.82,
+}
+
+
+# ==============================================================================
+# TABELA 6: PARAMETRY SYMULOWANEGO PORTFELA I PŁATNOŚCI PACJENTA
+# ==============================================================================
+PAYMENT_SIMULATION_TABLE = {
+    "initial_balance_min": 400,          # Minimalne losowe saldo początkowe pacjenta (PLN)
+    "initial_balance_max": 10000,        # Maksymalne losowe saldo początkowe pacjenta (PLN)
+    "blik_code_length": 4,               # Liczba cyfr kodu BLIK
+    "card_code_length": 6,               # Liczba cyfr kodu autoryzacji karty
+    "processing_delay_ms": 2000,         # Czas symulacji przetwarzania płatności (w ms)
 }
 
 

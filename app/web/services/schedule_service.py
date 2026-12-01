@@ -1,7 +1,9 @@
 import calendar
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import (
@@ -12,6 +14,7 @@ from app.clinic_settings import (
 from app.database import db
 from app.database.models import (
     Patient,
+    Payment,
     Reservation,
     Schedule,
     Therapist,
@@ -45,11 +48,56 @@ POLISH_WEEKDAYS = [
 ]
 
 
+def release_expired_pending_reservations(commit: bool = True) -> int:
+    """
+    Automatycznie zwalnia wszystkie niepotwierdzone rezerwacje PENDING,
+    których 15-minutowy limit czasu (hold_expires_at) już minął.
+    """
+    now = datetime.now()
+    expired_list = db.session.scalars(
+        db.select(Reservation).where(
+            Reservation.is_active.is_(True),
+            Reservation.status == "PENDING",
+            Reservation.hold_expires_at.is_not(None),
+            Reservation.hold_expires_at <= now,
+        )
+    ).all()
+
+    if not expired_list:
+        return 0
+
+    for res in expired_list:
+        res.status = "CANCELLED"
+        res.is_active = False
+        res.cancelled_at = now
+        res.cancellation_reason = "Czas 15 minut na opłacenie rezerwacji upłynął."
+        for p in res.payments:
+            if p.status == "PENDING":
+                p.status = "CANCELLED"
+                p.is_code_used = True
+                p.is_active = False
+
+    if commit:
+        db.session.commit()
+    return len(expired_list)
+
+
+def _blocking_reservation_sql_filter(now: datetime):
+    """Filtruje wizyty CONFIRMED oraz nieprzeterminowane blokady PENDING."""
+    return and_(
+        Reservation.is_active.is_(True),
+        or_(
+            Reservation.status == "CONFIRMED",
+            and_(
+                Reservation.status == "PENDING",
+                Reservation.hold_expires_at.is_not(None),
+                Reservation.hold_expires_at > now,
+            ),
+        ),
+    )
+
+
 def clamp_calendar_month(year: int, month: int) -> tuple[int, int, bool, bool]:
-    """
-    Ogranicza nawigację kalendarza do zakresu [-calendar_months_back, +calendar_months_forward]
-    względem bieżącego miesiąca. Zwraca (rok, miesiąc, czy_mozna_wstecz, czy_mozna_wprzod).
-    """
     today = date.today()
     current_idx = today.year * 12 + (today.month - 1)
     min_idx = current_idx - CLINIC_SCHEDULE_TABLE["calendar_months_back"]
@@ -67,7 +115,6 @@ def clamp_calendar_month(year: int, month: int) -> tuple[int, int, bool, bool]:
 
 
 def get_hour_choices() -> list[tuple[int, str]]:
-    """Generuje listę godzin zgodną z ramami z tabeli CLINIC_SCHEDULE_TABLE (06:00–22:00)."""
     start_h = CLINIC_SCHEDULE_TABLE["work_day_start_hour"]
     end_h = CLINIC_SCHEDULE_TABLE["work_day_end_hour"]
     return [(hour, f"{hour:02d}:00") for hour in range(start_h, end_h + 1)]
@@ -79,17 +126,12 @@ def save_therapist_schedule_for_days(
     start_hour: int,
     end_hour: int,
 ) -> tuple[bool, str]:
-    """
-    Zapisuje wybrane godziny pracy (start_hour - end_hour) dla zaznaczonych dni.
-    Blokuje możliwość ustawiania grafiku na dni lub godziny, które już minęły.
-    """
     if not selected_dates:
         return False, "Zaznacz w kalendarzu przynajmniej jeden dzień pracy."
 
     now = datetime.now()
     today = now.date()
 
-    # Blokada dni, które już minęły
     if any(d < today for d in selected_dates):
         return False, "Nie można dodać ani edytować grafiku dla dni, które już minęły."
 
@@ -103,11 +145,12 @@ def save_therapist_schedule_for_days(
             f"i mieścić się w przedziale {min_h:02d}:00–{max_h:02d}:00.",
         )
 
-    # Blokada dzisiejszego dnia, jeśli godzina zakończenia zmiany już minęła
     if today in selected_dates:
         today_end_dt = datetime.combine(today, time(hour=end_hour, minute=0))
         if today_end_dt <= now:
             return False, "Wybrane godziny pracy na dzisiejszy dzień już minęły."
+
+    release_expired_pending_reservations(commit=False)
 
     saved_count = 0
     skipped_dates: list[str] = []
@@ -126,7 +169,11 @@ def save_therapist_schedule_for_days(
         ).all()
 
         has_active_visits = any(
-            r.is_active and r.status != "CANCELLED"
+            r.is_active
+            and (
+                r.status == "CONFIRMED"
+                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+            )
             for sched in existing_schedules
             for r in sched.reservations
         )
@@ -152,8 +199,7 @@ def save_therapist_schedule_for_days(
     if saved_count == 0 and skipped_dates:
         return (
             False,
-            f"Nie zmieniono grafiku dla dni ({', '.join(skipped_dates)}), ponieważ są tam już umówione wizyty. "
-            "Odwołaj najpierw wizyty lub cały dzień w kalendarzu.",
+            f"Nie zmieniono grafiku dla dni ({', '.join(skipped_dates)}), ponieważ są tam już umówione lub rezerwowane wizyty.",
         )
 
     msg = f"Zapisano godziny pracy ({start_hour:02d}:00–{end_hour:02d}:00) dla {saved_count} dni."
@@ -164,48 +210,86 @@ def save_therapist_schedule_for_days(
 
 def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]:
     """
-    Odwołuje cały dzień pracy terapeuty oraz anuluje powiązane aktywne rezerwacje.
+    Odwołuje cały dzień pracy terapeuty, anuluje powiązane wizyty (CONFIRMED i PENDING)
+    oraz automatycznie zwraca środki na saldo pacjentów za wizyty wcześniej opłacone online.
     """
+    from app.web.services.payment_service import refund_reservation_if_paid
+
     day_start = datetime.combine(work_date, time.min)
     day_end = datetime.combine(work_date, time.max)
 
     schedules = db.session.scalars(
-        db.select(Schedule).where(
+        db.select(Schedule)
+        .where(
             Schedule.therapist_id == therapist_id,
             Schedule.is_active.is_(True),
             Schedule.start_at >= day_start,
             Schedule.start_at <= day_end,
         )
+        .with_for_update()
     ).all()
 
     if not schedules:
         return False, "W tym dniu terapeuta nie ma ustawionego grafiku."
 
     cancelled_visits = 0
+    refunded_count = 0
+    total_refunded = Decimal("0.00")
+    date_label = work_date.strftime("%d.%m.%Y")
+
     for sched in schedules:
         sched.is_active = False
-        for res in sched.reservations:
-            if res.is_active and res.status != "CANCELLED":
-                res.status = "CANCELLED"
-                res.is_active = False
-                cancelled_visits += 1
-                for payment in res.payments:
-                    if payment.is_active and payment.status != "CANCELLED":
-                        payment.status = "CANCELLED"
-                        payment.is_active = False
+        reservations_to_cancel = db.session.scalars(
+            db.select(Reservation)
+            .where(
+                Reservation.schedule_id == sched.schedule_id,
+                Reservation.is_active.is_(True),
+                Reservation.status.in_(["CONFIRMED", "PENDING"]),
+            )
+            .options(
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.therapist_specialization)
+                .joinedload(TherapistSpecialization.therapist)
+                .joinedload(Therapist.user),
+            )
+            .with_for_update()
+        ).unique().all()
+
+        for res in reservations_to_cancel:
+            cancelled_visits += 1
+            was_refunded, refund_amount = refund_reservation_if_paid(
+                reservation=res,
+                cancellation_reason=f"Dzień pracy ({date_label}) został odwołany przez terapeutę.",
+            )
+            if was_refunded:
+                refunded_count += 1
+                total_refunded += refund_amount
 
     db.session.commit()
 
-    date_label = work_date.strftime("%d.%m.%Y")
+    if cancelled_visits > 0 and refunded_count > 0:
+        return (
+            True,
+            f"Odwołano dzień pracy ({date_label}), anulowano wizyty ({cancelled_visits}) "
+            f"oraz zwrócono środki za opłacone wizyty ({refunded_count} szt., łącznie {total_refunded:.2f} PLN).",
+        )
     if cancelled_visits > 0:
-        return True, f"Odwołano dzień pracy ({date_label}) oraz anulowano powiązane wizyty ({cancelled_visits})."
+        return (
+            True,
+            f"Odwołano dzień pracy ({date_label}) oraz anulowano powiązane wizyty ({cancelled_visits}).",
+        )
     return True, f"Odwołano dzień pracy ({date_label})."
 
 
 def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[bool, str]:
     """
-    Odwołuje pojedynczą wizytę przypisaną do terapeuty i zwalnia jej termin w grafiku.
+    Odwołuje pojedynczą wizytę przypisaną do terapeuty, zwalnia jej termin
+    i automatycznie zwraca środki na saldo pacjenta, jeśli wizyta była opłacona.
     """
+    from app.web.services.payment_service import refund_reservation_if_paid
+
     stmt = (
         db.select(Reservation)
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
@@ -214,25 +298,40 @@ def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[b
             Schedule.therapist_id == therapist_id,
             Reservation.is_active.is_(True),
         )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.therapist_specialization)
+            .joinedload(TherapistSpecialization.therapist)
+            .joinedload(Therapist.user),
+        )
+        .with_for_update()
     )
     reservation = db.session.scalars(stmt).first()
 
     if reservation is None or reservation.status == "CANCELLED":
         return False, "Nie znaleziono aktywnej wizyty do odwołania."
 
-    reservation.status = "CANCELLED"
-    reservation.is_active = False
+    visit_date_str = reservation.start_at.strftime("%d.%m.%Y")
+    visit_time_str = f"{reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')}"
 
-    for payment in reservation.payments:
-        if payment.is_active and payment.status != "CANCELLED":
-            payment.status = "CANCELLED"
-            payment.is_active = False
+    was_refunded, refund_amount = refund_reservation_if_paid(
+        reservation=reservation,
+        cancellation_reason=f"Wizyta z dnia {visit_date_str} ({visit_time_str}) została odwołana przez terapeutę.",
+    )
 
     db.session.commit()
+
+    if was_refunded:
+        return (
+            True,
+            f"Odwołano wizytę z dnia {visit_date_str} ({visit_time_str}) "
+            f"i automatycznie zwrócono pacjentowi {refund_amount:.2f} PLN na saldo.",
+        )
     return (
         True,
-        f"Odwołano wizytę z dnia {reservation.start_at.strftime('%d.%m')} "
-        f"({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')}).",
+        f"Odwołano wizytę z dnia {visit_date_str} ({visit_time_str}).",
     )
 
 
@@ -241,12 +340,18 @@ def calculate_available_slots(
     reservations: list[Reservation],
     duration_minutes: int,
 ) -> list[dict[str, Any]]:
-    """
-    Oblicza dostępne okna czasowe (sloty) dla zadanego czasu trwania wizyty.
-    """
+    now = datetime.now()
     duration = timedelta(minutes=duration_minutes)
     active_reservations = sorted(
-        [r for r in reservations if r.is_active and r.status != "CANCELLED"],
+        [
+            r
+            for r in reservations
+            if r.is_active
+            and (
+                r.status == "CONFIRMED"
+                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+            )
+        ],
         key=lambda r: r.start_at,
     )
 
@@ -287,7 +392,10 @@ def calculate_available_slots(
 
 
 def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
-    today = date.today()
+    release_expired_pending_reservations(commit=True)
+
+    now = datetime.now()
+    today = now.date()
     days_ahead = CLINIC_SCHEDULE_TABLE["upcoming_visits_days"]
     end_date = today + timedelta(days=days_ahead - 1)
 
@@ -299,8 +407,7 @@ def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
         .where(
             Schedule.therapist_id == therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
+            _blocking_reservation_sql_filter(now),
             Reservation.start_at >= window_start,
             Reservation.start_at <= window_end,
         )
@@ -343,7 +450,10 @@ def build_therapist_month_calendar(
     month: int,
     selected_day_str: str | None = None,
 ) -> dict[str, Any]:
-    today = date.today()
+    release_expired_pending_reservations(commit=True)
+
+    now = datetime.now()
+    today = now.date()
     year, month, can_go_prev, can_go_next = clamp_calendar_month(year, month)
 
     month_start = datetime(year, month, 1, 0, 0, 0)
@@ -366,8 +476,7 @@ def build_therapist_month_calendar(
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
         .where(
             Schedule.therapist_id == therapist.therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
+            _blocking_reservation_sql_filter(now),
             Reservation.start_at >= month_start,
             Reservation.start_at <= month_end,
         )

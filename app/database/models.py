@@ -1,4 +1,6 @@
 from datetime import datetime, timezone
+from decimal import Decimal
+
 from flask import current_app
 from flask_login import UserMixin
 from werkzeug.security import check_password_hash, generate_password_hash
@@ -89,27 +91,21 @@ class Patient(db.Model):
     __tablename__ = "patients"
 
     patient_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    user_id = db.Column(
-        db.Integer,
-        db.ForeignKey("users.user_id", ondelete="RESTRICT"),
-        nullable=False,
-        unique=True,
-    )
-    phone = db.Column(db.String(20), nullable=True)
-    date_of_birth = db.Column(db.Date, nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    user_id = db.Column(db.Integer, db.ForeignKey("users.user_id"), unique=True, nullable=False)
+    balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     user = db.relationship("User", back_populates="patient")
-    reservations = db.relationship(
-        "Reservation",
+    reservations = db.relationship("Reservation", back_populates="patient", lazy="select")
+    payments = db.relationship("Payment", back_populates="patient", lazy="select")
+    wallet_transactions = db.relationship(
+        "WalletTransaction",
         back_populates="patient",
+        order_by="WalletTransaction.created_at.desc(), WalletTransaction.transaction_id.desc()",
         lazy="select",
     )
-
-    def __repr__(self) -> str:
-        return f"<Patient patient_id={self.patient_id} user_id={self.user_id}>"
 
 
 class Therapist(db.Model):
@@ -246,36 +242,27 @@ class Schedule(db.Model):
 
 
 class Reservation(db.Model):
-    """Rezerwacje wizyt pacjentów przypisane do grafiku oraz specjalizacji terapeuty."""
+    """Rezerwacje terminów wizyt pacjentów wraz z 15-minutową blokadą PENDING."""
 
     __tablename__ = "reservations"
 
     reservation_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    patient_id = db.Column(
-        db.Integer,
-        db.ForeignKey("patients.patient_id", ondelete="RESTRICT"),
-        nullable=False,
-    )
-    schedule_id = db.Column(
-        db.Integer,
-        db.ForeignKey("schedule.schedule_id", ondelete="RESTRICT"),
-        nullable=False,
-    )
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False)
+    schedule_id = db.Column(db.Integer, db.ForeignKey("schedule.schedule_id"), nullable=False)
     therapist_specialization_id = db.Column(
         db.Integer,
-        db.ForeignKey(
-            "therapist_specializations.therapist_specialization_id",
-            ondelete="RESTRICT",
-        ),
+        db.ForeignKey("therapist_specializations.therapist_specialization_id"),
         nullable=False,
     )
     start_at = db.Column(db.DateTime, nullable=False)
     end_at = db.Column(db.DateTime, nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="PENDING")
+    status = db.Column(db.String(30), nullable=False, default="PENDING")
     price_at_booking = db.Column(db.Numeric(10, 2), nullable=False)
-    reserved_until = db.Column(db.DateTime, nullable=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    hold_expires_at = db.Column(db.DateTime, nullable=True)
+    cancellation_reason = db.Column(db.String(255), nullable=True)
+    cancelled_at = db.Column(db.DateTime, nullable=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     patient = db.relationship("Patient", back_populates="reservations")
@@ -284,41 +271,58 @@ class Reservation(db.Model):
         "TherapistSpecialization",
         back_populates="reservations",
     )
-    payments = db.relationship(
-        "Payment",
-        back_populates="reservation",
-        lazy="select",
-    )
+    payments = db.relationship("Payment", back_populates="reservation", lazy="select")
 
-    def __repr__(self) -> str:
+    @property
+    def is_hold_active(self) -> bool:
+        """Zwraca True, jeśli rezerwacja jest w statusie PENDING i nie minęło 15 minut."""
         return (
-            f"<Reservation reservation_id={self.reservation_id} "
-            f"patient_id={self.patient_id} status={self.status!r}>"
+            self.is_active
+            and self.status == "PENDING"
+            and self.hold_expires_at is not None
+            and self.hold_expires_at > datetime.now()
         )
 
 
 class Payment(db.Model):
-    """Płatności powiązane z rezerwacjami wizyt."""
+    """Próby płatności oraz rozliczenia przypisane do rezerwacji pacjenta."""
 
     __tablename__ = "payments"
 
     payment_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    reservation_id = db.Column(
-        db.Integer,
-        db.ForeignKey("reservations.reservation_id", ondelete="RESTRICT"),
-        nullable=False,
-    )
+    reservation_id = db.Column(db.Integer, db.ForeignKey("reservations.reservation_id"), nullable=False)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False)
     amount = db.Column(db.Numeric(10, 2), nullable=False)
-    status = db.Column(db.String(20), nullable=False, default="PENDING")
-    transaction_reference = db.Column(db.String(255), nullable=True, unique=True)
-    created_at = db.Column(db.DateTime, nullable=False, default=utc_now)
-    updated_at = db.Column(db.DateTime, nullable=False, default=utc_now, onupdate=utc_now)
+    method = db.Column(db.String(20), nullable=False, default="ON_SITE")
+    verification_code = db.Column(db.String(10), nullable=True)
+    is_code_used = db.Column(db.Boolean, nullable=False, default=False)
+    status = db.Column(db.String(30), nullable=False, default="PENDING")
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+    updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
+    paid_at = db.Column(db.DateTime, nullable=True)
+    refunded_at = db.Column(db.DateTime, nullable=True)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
     reservation = db.relationship("Reservation", back_populates="payments")
+    patient = db.relationship("Patient", back_populates="payments")
 
-    def __repr__(self) -> str:
-        return (
-            f"<Payment payment_id={self.payment_id} "
-            f"reservation_id={self.reservation_id} amount={self.amount}>"
-        )
+
+class WalletTransaction(db.Model):
+    """Historia wszystkich operacji finansowych na wirtualnym koncie pacjenta."""
+
+    __tablename__ = "wallet_transactions"
+
+    transaction_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False)
+    reservation_id = db.Column(db.Integer, db.ForeignKey("reservations.reservation_id"), nullable=True)
+    payment_id = db.Column(db.Integer, db.ForeignKey("payments.payment_id"), nullable=True)
+    transaction_type = db.Column(db.String(30), nullable=False)
+    amount = db.Column(db.Numeric(10, 2), nullable=False)
+    balance_before = db.Column(db.Numeric(10, 2), nullable=False)
+    balance_after = db.Column(db.Numeric(10, 2), nullable=False)
+    description = db.Column(db.String(255), nullable=False)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    patient = db.relationship("Patient", back_populates="wallet_transactions")
+    reservation = db.relationship("Reservation")
+    payment = db.relationship("Payment")

@@ -1,23 +1,24 @@
-{# Dziedziczymy główny szablon strony #}
 {% extends "base.html" %}
 
-{% block title %}Nadchodzące wizyty — Panel pacjenta{% endblock %}
+{% block title %}Nadchodzące wizyty i portfel — Panel pacjenta{% endblock %}
 
 {% block content %}
 {# ============================================================================
-   NAGŁÓWEK PANELU PACJENTA Z PRZEŁĄCZNIKIEM ZAKŁADEK
+   NAGŁÓWEK PANELU PACJENTA Z AKTUALNYM WIRTUALNYM SALDEM
    ============================================================================ #}
 <section class="card">
     <div class="section-header">
         <div>
             <h1>Panel pacjenta</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Zarządzaj swoimi wizytami oraz rezerwuj nowe terminy u specjalistów.
+                Zarządzaj swoimi wizytami, dokończ oczekujące płatności oraz sprawdzaj saldo konta.
             </p>
         </div>
-        <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline">
-            Zapisz na wizytę
-        </a>
+
+        <div class="wallet-balance-card">
+            <span class="wallet-balance-label">Dostępne środki na koncie</span>
+            <span class="wallet-balance-value">{{ wallet_balance }} PLN</span>
+        </div>
     </div>
 
     <div class="tabs-bar">
@@ -31,12 +32,79 @@
 </section>
 
 {# ============================================================================
-   LISTA WSZYSTKICH NADCHODZĄCYCH WIZYT PACJENTA
+   SEKCJA 1: REZERWACJE OCZEKUJĄCE NA PŁATNOŚĆ (BLOKADA 15-MINUTOWA)
+   ============================================================================ #}
+{% if pending_holds %}
+<section class="card pending-hold-card">
+    <div class="section-header" style="margin-bottom: 0.75rem;">
+        <div>
+            <h2 style="margin-bottom: 0.2rem;">Oczekujące na płatność (tymczasowa blokada 15 min)</h2>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Termin jest zarezerwowany wyłącznie dla Ciebie do momentu wygaśnięcia licznika.
+            </p>
+        </div>
+    </div>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Dzień</th>
+                <th>Godzina</th>
+                <th>Specjalizacja</th>
+                <th>Terapeuta</th>
+                <th>Koszt</th>
+                <th>Pozostały czas</th>
+                <th style="width: 240px;">Akcja</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for hold in pending_holds %}
+                <tr>
+                    <td><strong>{{ hold.day_label }}</strong></td>
+                    <td>{{ hold.time_label }}</td>
+                    <td>{{ hold.specialization_name }}</td>
+                    <td>{{ hold.therapist_name }}</td>
+                    <td><strong>{{ hold.price_formatted }}</strong></td>
+                    <td>
+                        <span class="hold-countdown-badge"
+                              data-remaining-seconds="{{ hold.remaining_seconds }}">
+                            --:--
+                        </span>
+                    </td>
+                    <td>
+                        <div class="action-buttons">
+                            <a href="{{ url_for('patient.payment_page', reservation_id=hold.reservation_id) }}"
+                               class="btn-primary btn-sm"
+                               style="width: auto; text-decoration: none;">
+                                Dokończ płatność
+                            </a>
+                            <form method="POST"
+                                  action="{{ url_for('patient.cancel_pending_hold', reservation_id=hold.reservation_id) }}"
+                                  data-confirm="Czy na pewno chcesz zrezygnować z tego terminu i zwolnić blokadę?"
+                                  onsubmit="return confirm(this.dataset.confirm);">
+                                <button type="submit" class="btn-secondary btn-sm">Zrezygnuj</button>
+                            </form>
+                        </div>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
+{# ============================================================================
+   SEKCJA 2: POTWIERDZONE NADCHODZĄCE WIZYTY PACJENTA
    ============================================================================ #}
 <section class="card">
-    <h2 class="table-title-center">Nadchodzące wizyty</h2>
+    <div class="section-header" style="margin-bottom: 0.75rem;">
+        <h2 style="margin-bottom: 0;">Nadchodzące wizyty</h2>
+        <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline">
+            Zapisz na wizytę
+        </a>
+    </div>
 
-    {% if upcoming_visits %}
+    {% if confirmed_visits %}
         <table class="data-table">
             <thead>
                 <tr>
@@ -44,21 +112,34 @@
                     <th>Godzina</th>
                     <th>Specjalizacja</th>
                     <th>Z kim</th>
+                    <th>Koszt</th>
+                    <th>Status płatności</th>
                 </tr>
             </thead>
             <tbody>
-                {% for visit in upcoming_visits %}
+                {% for visit in confirmed_visits %}
                     <tr>
                         <td><strong>{{ visit.day_label }}</strong></td>
                         <td>{{ visit.time_label }}</td>
                         <td>{{ visit.specialization_name }}</td>
                         <td>{{ visit.therapist_name }}</td>
+                        <td>{{ visit.price_formatted }}</td>
+                        <td>
+                            {% if visit.paid_online %}
+                                <span class="badge badge-success" style="margin-bottom: 0;">
+                                    {{ visit.payment_badge }}
+                                </span>
+                            {% else %}
+                                <span class="badge badge-info" style="margin-bottom: 0;">
+                                    {{ visit.payment_badge }}
+                                </span>
+                            {% endif %}
+                        </td>
                     </tr>
                 {% endfor %}
             </tbody>
         </table>
     {% else %}
-        {# Stan pusty: brak zapisanych terminów oraz niebieski przycisk przejścia do zapisów #}
         <div class="empty-visits-box">
             <p class="empty-visits-text">Brak zapisanych terminów</p>
             <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline">
@@ -67,4 +148,115 @@
         </div>
     {% endif %}
 </section>
+
+{# ============================================================================
+   SEKCJA 3: WIZYTY ODWOŁANE PRZEZ TERAPEUTĘ / KLINIKĘ ORAZ STATUS ZWROTU
+   ============================================================================ #}
+{% if cancelled_by_clinic %}
+<section class="card">
+    <h2>Wizyty odwołane przez terapeutę / klinikę</h2>
+    <p class="subtitle">
+        W przypadku wizyt opłaconych online środki zostały automatycznie zwrócone na Twoje konto.
+    </p>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Pierwotny termin</th>
+                <th>Specjalizacja</th>
+                <th>Terapeuta</th>
+                <th>Informacja</th>
+                <th>Rozliczenie</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for item in cancelled_by_clinic %}
+                <tr>
+                    <td>{{ item.day_label }}, {{ item.time_label }}</td>
+                    <td>{{ item.specialization_name }}</td>
+                    <td>{{ item.therapist_name }}</td>
+                    <td>{{ item.reason }}</td>
+                    <td>
+                        {% if item.was_refunded %}
+                            <span class="badge badge-success" style="margin-bottom: 0;">
+                                Zwrócono {{ item.refund_amount_formatted }}
+                            </span>
+                        {% else %}
+                            <span class="text-muted">Brak pobranej opłaty online</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+</section>
+{% endif %}
+
+{# ============================================================================
+   SEKCJA 4: HISTORIA TRANSAKCJI FINANSOWYCH PACJENTA
+   ============================================================================ #}
+<section class="card">
+    <h2>Historia płatności i zwrotów</h2>
+    <p class="subtitle">Zestawienie wszystkich operacji na Twoim wirtualnym koncie.</p>
+
+    {% if transactions %}
+        <table class="data-table">
+            <thead>
+                <tr>
+                    <th style="width: 155px;">Data i godzina</th>
+                    <th style="width: 165px;">Typ operacji</th>
+                    <th>Opis</th>
+                    <th style="width: 130px;">Kwota</th>
+                    <th style="width: 135px;">Saldo po</th>
+                </tr>
+            </thead>
+            <tbody>
+                {% for tx in transactions %}
+                    <tr>
+                        <td>{{ tx.created_at_label }}</td>
+                        <td><strong>{{ tx.type_label }}</strong></td>
+                        <td>{{ tx.description }}</td>
+                        <td>
+                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
+                                {{ tx.amount_formatted }}
+                            </span>
+                        </td>
+                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
+                    </tr>
+                {% endfor %}
+            </tbody>
+        </table>
+    {% else %}
+        <p class="text-muted">Brak zarejestrowanych operacji finansowych.</p>
+    {% endif %}
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const badges = document.querySelectorAll(".hold-countdown-badge");
+    if (!badges.length) return;
+
+    function formatMMSS(totalSec) {
+        const mins = Math.floor(totalSec / 60);
+        const secs = totalSec % 60;
+        return String(mins).padStart(2, "0") + ":" + String(secs).padStart(2, "0");
+    }
+
+    badges.forEach(function (badge) {
+        let remaining = parseInt(badge.dataset.remainingSeconds || "0", 10);
+        badge.textContent = formatMMSS(remaining);
+
+        const interval = setInterval(function () {
+            remaining -= 1;
+            if (remaining <= 0) {
+                clearInterval(interval);
+                badge.textContent = "Wygasła";
+                window.location.reload();
+                return;
+            }
+            badge.textContent = formatMMSS(remaining);
+        }, 1000);
+    });
+});
+</script>
 {% endblock %}

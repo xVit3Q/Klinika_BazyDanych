@@ -1,7 +1,9 @@
 import calendar
 from datetime import date, datetime, time, timedelta
+from decimal import Decimal
 from typing import Any
 
+from sqlalchemy import and_, or_
 from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import (
@@ -11,6 +13,7 @@ from app.clinic_settings import (
 )
 from app.database import db
 from app.database.models import (
+    Payment,
     Reservation,
     Schedule,
     Specialization,
@@ -21,7 +24,27 @@ from app.web.services.schedule_service import (
     POLISH_MONTHS,
     POLISH_WEEKDAYS,
     calculate_available_slots,
+    release_expired_pending_reservations,
 )
+
+
+def _active_blocking_reservation_filter(now: datetime):
+    """
+    Zwraca warunek SQLAlchemy dla rezerwacji blokujących termin w kalendarzu:
+    - potwierdzonych (CONFIRMED)
+    - lub oczekujących na płatność (PENDING), których 15-minutowy czas jeszcze nie wygasł.
+    """
+    return and_(
+        Reservation.is_active.is_(True),
+        or_(
+            Reservation.status == "CONFIRMED",
+            and_(
+                Reservation.status == "PENDING",
+                Reservation.hold_expires_at.is_not(None),
+                Reservation.hold_expires_at > now,
+            ),
+        ),
+    )
 
 
 def _get_patient_max_date() -> date:
@@ -36,10 +59,7 @@ def _get_patient_max_date() -> date:
 
 
 def clamp_patient_calendar_month(year: int, month: int) -> tuple[int, int, bool, bool]:
-    """
-    Ogranicza kalendarz pacjenta wyłącznie do bieżącego miesiąca oraz +4 miesięcy do przodu.
-    Cofanie się przed bieżący miesiąc jest całkowicie zablokowane (can_go_prev = False).
-    """
+    """Ogranicza kalendarz pacjenta wyłącznie do bieżącego miesiąca oraz +4 miesięcy do przodu."""
     today = date.today()
     min_idx = today.year * 12 + (today.month - 1)
     max_idx = min_idx + CLINIC_SCHEDULE_TABLE["patient_calendar_months_forward"]
@@ -77,20 +97,19 @@ def _filter_future_slots_for_day(
     return filtered
 
 
-def get_patient_upcoming_visits(patient_id: int) -> list[dict[str, Any]]:
+def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
     """
-    Pobiera wszystkie nadchodzące (nieodwołane) wizyty pacjenta bez limitu dni,
-    posortowane chronologicznie od najbliższej.
+    Zwalnia przeterminowane blokady PENDING, a następnie pobiera dla panelu pacjenta:
+    1. Aktywne rezerwacje oczekujące na płatność (PENDING z czasem do wygaśnięcia).
+    2. Wszystkie potwierdzone nadchodzące wizyty (CONFIRMED).
+    3. Ostatnie wizyty odwołane przez terapeutę/klinikę wraz z informacją o zwrocie.
     """
+    release_expired_pending_reservations(commit=True)
     now = datetime.now()
+
     stmt = (
         db.select(Reservation)
-        .where(
-            Reservation.patient_id == patient_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
-            Reservation.end_at >= now,
-        )
+        .where(Reservation.patient_id == patient_id)
         .options(
             joinedload(Reservation.therapist_specialization).joinedload(
                 TherapistSpecialization.specialization
@@ -98,36 +117,100 @@ def get_patient_upcoming_visits(patient_id: int) -> list[dict[str, Any]]:
             joinedload(Reservation.therapist_specialization)
             .joinedload(TherapistSpecialization.therapist)
             .joinedload(Therapist.user),
+            joinedload(Reservation.payments),
         )
         .order_by(Reservation.start_at.asc())
     )
-    reservations = list(db.session.scalars(stmt).unique().all())
+    all_reservations = list(db.session.scalars(stmt).unique().all())
 
-    result: list[dict[str, Any]] = []
-    for res in reservations:
+    pending_holds: list[dict[str, Any]] = []
+    confirmed_visits: list[dict[str, Any]] = []
+    cancelled_by_clinic: list[dict[str, Any]] = []
+
+    for res in all_reservations:
         day_obj = res.start_at.date()
         weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
         therapist_user = res.therapist_specialization.therapist.user
         spec_name = res.therapist_specialization.specialization.name
+        price_dec = Decimal(res.price_at_booking)
 
-        result.append(
-            {
-                "reservation_id": res.reservation_id,
-                "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
-                "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
-                "specialization_name": spec_name,
-                "therapist_name": therapist_user.full_name,
-                "price": res.price_at_booking,
-            }
-        )
-    return result
+        if (
+            res.is_active
+            and res.status == "PENDING"
+            and res.hold_expires_at is not None
+            and res.hold_expires_at > now
+        ):
+            remaining_sec = max(0, int((res.hold_expires_at - now).total_seconds()))
+            pending_holds.append(
+                {
+                    "reservation_id": res.reservation_id,
+                    "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                    "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                    "specialization_name": spec_name,
+                    "therapist_name": therapist_user.full_name,
+                    "price_formatted": f"{price_dec:.2f} PLN",
+                    "expires_at_label": res.hold_expires_at.strftime("%H:%M:%S"),
+                    "remaining_seconds": remaining_sec,
+                }
+            )
+        elif res.is_active and res.status == "CONFIRMED" and res.end_at >= now:
+            paid_online = any(p.status == "PAID" for p in res.payments)
+            payment_badge = (
+                "Opłacono online" if paid_online else "Płatność na miejscu"
+            )
+            confirmed_visits.append(
+                {
+                    "reservation_id": res.reservation_id,
+                    "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                    "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                    "specialization_name": spec_name,
+                    "therapist_name": therapist_user.full_name,
+                    "price_formatted": f"{price_dec:.2f} PLN",
+                    "paid_online": paid_online,
+                    "payment_badge": payment_badge,
+                }
+            )
+        elif (
+            res.status == "CANCELLED"
+            and res.cancellation_reason
+            and "terapeut" in res.cancellation_reason.lower()
+        ):
+            refunded_payment = next(
+                (p for p in res.payments if p.status == "REFUNDED"), None
+            )
+            cancelled_by_clinic.append(
+                {
+                    "reservation_id": res.reservation_id,
+                    "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                    "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                    "specialization_name": spec_name,
+                    "therapist_name": therapist_user.full_name,
+                    "reason": res.cancellation_reason,
+                    "was_refunded": refunded_payment is not None,
+                    "refund_amount_formatted": (
+                        f"{Decimal(refunded_payment.amount):.2f} PLN"
+                        if refunded_payment is not None
+                        else "0.00 PLN"
+                    ),
+                }
+            )
+
+    cancelled_by_clinic.reverse()
+
+    return {
+        "pending_holds": pending_holds,
+        "confirmed_visits": confirmed_visits,
+        "cancelled_by_clinic": cancelled_by_clinic[:5],
+    }
 
 
 def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, Any]]:
     """
-    Zwraca listę aktywnych terapeutów posiadających wybraną specjalizację
-    wraz z najbliższym dniem, w którym są do nich dostępne wolne terminy.
+    Zwraca listę aktywnych terapeutów dla wybranej specjalizacji wraz z najbliższym
+    wolnym terminem (uwzględniając zarówno wizyty CONFIRMED, jak i aktywne blokady PENDING).
     """
+    release_expired_pending_reservations(commit=True)
+
     spec = db.session.get(Specialization, specialization_id)
     if spec is None or not spec.is_active:
         return []
@@ -150,7 +233,8 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
     )
     links = list(db.session.scalars(stmt).unique().all())
 
-    today = date.today()
+    now = datetime.now()
+    today = now.date()
     max_date = _get_patient_max_date()
     window_start = datetime.combine(today, time.min)
     window_end = datetime.combine(max_date, time.max)
@@ -164,7 +248,7 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
             .where(
                 Schedule.therapist_id == therapist.therapist_id,
                 Schedule.is_active.is_(True),
-                Schedule.end_at >= datetime.now(),
+                Schedule.end_at >= now,
                 Schedule.start_at <= window_end,
             )
             .order_by(Schedule.start_at.asc())
@@ -175,8 +259,7 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
             .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
             .where(
                 Schedule.therapist_id == therapist.therapist_id,
-                Reservation.is_active.is_(True),
-                Reservation.status != "CANCELLED",
+                _active_blocking_reservation_filter(now),
                 Reservation.start_at >= window_start,
                 Reservation.start_at <= window_end,
             )
@@ -235,17 +318,11 @@ def build_patient_booking_calendar(
     month: int,
     selected_day_str: str | None = None,
 ) -> dict[str, Any]:
-    """
-    Buduje interaktywny kalendarz rezerwacji pacjenta dla wybranego terapeuty i specjalizacji:
-    - Dni minione (< dzisiaj): szare ('past'), nieklikalne.
-    - Dzisiaj (== dzisiaj): niebieskie ('today'), klikalne.
-    - Dni przyszłe z grafikiem:
-        * 0 wolnych terminów -> czerwony ('red')
-        * 1–3 godziny wolne -> fioletowy ('purple')
-        * > 3 godziny wolne -> zielony ('green')
-    - Panel wybranego dnia zawiera nawigację Poprzedni / Następny dzień (z granicą na dzisiaj).
-    """
-    today = date.today()
+    """Buduje interaktywny kalendarz pacjenta, wykluczając terminy CONFIRMED oraz aktywne PENDING."""
+    release_expired_pending_reservations(commit=True)
+
+    now = datetime.now()
+    today = now.date()
     max_date = _get_patient_max_date()
 
     year, month, can_go_prev, can_go_next = clamp_patient_calendar_month(year, month)
@@ -274,8 +351,7 @@ def build_patient_booking_calendar(
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
         .where(
             Schedule.therapist_id == therapist.therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
+            _active_blocking_reservation_filter(now),
             Reservation.start_at >= month_start,
             Reservation.start_at <= month_end,
         )
@@ -357,7 +433,6 @@ def build_patient_booking_calendar(
             )
         weeks_data.append(week_row)
 
-    # Budowa szczegółów klikniętego dnia (niezależnie od tego, czy pacjent kliknął "Następny dzień" na przełomie miesięcy)
     selected_day_panel: dict[str, Any] | None = None
     if selected_day_str:
         try:
@@ -382,8 +457,7 @@ def build_patient_booking_calendar(
                     .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
                     .where(
                         Schedule.therapist_id == therapist.therapist_id,
-                        Reservation.is_active.is_(True),
-                        Reservation.status != "CANCELLED",
+                        _active_blocking_reservation_filter(now),
                         Reservation.start_at >= t_start,
                         Reservation.start_at <= t_end,
                     )
@@ -435,16 +509,18 @@ def build_patient_booking_calendar(
     }
 
 
-def book_patient_appointment(
+def create_pending_reservation_hold(
     patient_id: int,
     therapist_id: int,
     specialization_id: int,
     work_date_str: str,
     start_time_str: str,
-) -> tuple[bool, str]:
+) -> tuple[bool, str, int | None]:
     """
-    Zapisuje nową rezerwację pacjenta w tabeli reservations w bazie danych MySQL.
-    Sprawdza dostępność grafiku, brak kolizji z innymi wizytami oraz ważność terminu.
+    Tworzy 15-minutową blokadę terminu (status = 'PENDING') i przekierowuje do płatności:
+    - Zakłada blokadę FOR UPDATE na rekordzie grafiku terapeuty (odporność na równoczesne żądania).
+    - Automatycznie zwalnia wygasłe blokady PENDING.
+    - Jeśli ten sam pacjent ma już aktywną blokadę PENDING na ten termin, zwraca jej ID bez resetowania zegara.
     """
     try:
         work_date = date.fromisoformat(work_date_str.strip())
@@ -453,13 +529,14 @@ def book_patient_appointment(
             work_date, time(hour=int(hour_str), minute=int(min_str))
         )
     except ValueError:
-        return False, "Nieprawidłowy format daty lub godziny wizyty."
+        return False, "Nieprawidłowy format daty lub godziny wizyty.", None
 
-    if slot_start <= datetime.now():
-        return False, "Nie można zapisać się na termin, który już minął."
+    now = datetime.now()
+    if slot_start <= now:
+        return False, "Nie można zapisać się na termin, który już minął.", None
 
     if work_date > _get_patient_max_date():
-        return False, "Wybrany termin wykracza poza maksymalny zakres rezerwacji."
+        return False, "Wybrany termin wykracza poza maksymalny zakres rezerwacji.", None
 
     link = db.session.scalars(
         db.select(TherapistSpecialization)
@@ -482,54 +559,92 @@ def book_patient_appointment(
     ).first()
 
     if link is None:
-        return False, "Wybrany terapeuta lub specjalizacja nie są już dostępne."
+        return False, "Wybrany terapeuta lub specjalizacja nie są już dostępne.", None
 
     spec_cfg = get_specialization_config(link.specialization.name)
     duration_minutes = spec_cfg["duration_minutes"]
     slot_end = slot_start + timedelta(minutes=duration_minutes)
 
-    # Znajdź blok grafiku terapeuty obejmujący cały czas wizyty
+    # Atomowa blokada wiersza grafiku terapeuty w MySQL (chroni przed podwójnym zapisem)
     matching_schedule = db.session.scalars(
-        db.select(Schedule).where(
+        db.select(Schedule)
+        .where(
             Schedule.therapist_id == therapist_id,
             Schedule.is_active.is_(True),
             Schedule.start_at <= slot_start,
             Schedule.end_at >= slot_end,
         )
+        .with_for_update()
     ).first()
 
     if matching_schedule is None:
-        return False, "Wybrana godzina nie mieści się w aktualnym grafiku pracy terapeuty."
+        return False, "Wybrana godzina nie mieści się w aktualnym grafiku pracy terapeuty.", None
 
-    # Sprawdź, czy termin nie został w międzyczasie zajęty przez innego pacjenta
+    # Zwalniamy ewentualne wygasłe blokady przed sprawdzeniem kolizji
+    release_expired_pending_reservations(commit=False)
+
+    # Jeśli ten sam pacjent ma już aktywną blokadę PENDING na dokładnie ten sam termin, wznawiamy ją
+    own_existing_hold = db.session.scalars(
+        db.select(Reservation).where(
+            Reservation.patient_id == patient_id,
+            Reservation.schedule_id == matching_schedule.schedule_id,
+            Reservation.therapist_specialization_id == link.therapist_specialization_id,
+            Reservation.start_at == slot_start,
+            Reservation.end_at == slot_end,
+            Reservation.status == "PENDING",
+            Reservation.is_active.is_(True),
+            Reservation.hold_expires_at > now,
+        )
+    ).first()
+
+    if own_existing_hold is not None:
+        db.session.commit()
+        return (
+            True,
+            "Wznowiono istniejącą rezerwację tymczasową. Dokończ płatność przed upływem czasu.",
+            own_existing_hold.reservation_id,
+        )
+
+    # Sprawdzamy, czy termin nie jest zajęty (CONFIRMED) lub zablokowany przez innego pacjenta (PENDING)
     overlapping_therapist_visit = db.session.scalars(
         db.select(Reservation)
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
         .where(
             Schedule.therapist_id == therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
+            _active_blocking_reservation_filter(now),
             Reservation.start_at < slot_end,
             Reservation.end_at > slot_start,
         )
     ).first()
 
     if overlapping_therapist_visit is not None:
-        return False, "Ten termin został właśnie zajęty. Wybierz inną godzinę."
+        db.session.rollback()
+        return (
+            False,
+            "Wybrany termin został właśnie zarezerwowany przez innego pacjenta lub oczekuje na płatność.",
+            None,
+        )
 
-    # Sprawdź, czy sam pacjent nie ma już innej wizyty w tym samym czasie
+    # Sprawdzamy, czy sam pacjent nie ma już innej aktywnej wizyty lub blokady w tym samym czasie
     overlapping_patient_visit = db.session.scalars(
         db.select(Reservation).where(
             Reservation.patient_id == patient_id,
-            Reservation.is_active.is_(True),
-            Reservation.status != "CANCELLED",
+            _active_blocking_reservation_filter(now),
             Reservation.start_at < slot_end,
             Reservation.end_at > slot_start,
         )
     ).first()
 
     if overlapping_patient_visit is not None:
-        return False, "Masz już umówioną inną wizytę w tym samym przedziale godzinowym."
+        db.session.rollback()
+        return (
+            False,
+            "Masz już inną wizytę lub aktywną rezerwację oczekującą na płatność w tym czasie.",
+            None,
+        )
+
+    hold_minutes = int(CLINIC_SCHEDULE_TABLE["reservation_hold_minutes"])
+    hold_expires_at = now + timedelta(minutes=hold_minutes)
 
     new_reservation = Reservation(
         patient_id=patient_id,
@@ -537,16 +652,48 @@ def book_patient_appointment(
         therapist_specialization_id=link.therapist_specialization_id,
         start_at=slot_start,
         end_at=slot_end,
-        status="CONFIRMED",
+        status="PENDING",
         price_at_booking=link.price,
+        hold_expires_at=hold_expires_at,
         is_active=True,
+        created_at=now,
     )
     db.session.add(new_reservation)
     db.session.commit()
 
-    weekday_name = POLISH_WEEKDAYS[work_date.weekday()]
     return (
         True,
-        f"Zapisano na wizytę: {link.specialization.name} u {link.therapist.user.full_name} "
-        f"({weekday_name}, {work_date.strftime('%d.%m.%Y')} o godz. {slot_start.strftime('%H:%M')}).",
+        f"Termin został tymczasowo zarezerwowany do godz. {hold_expires_at.strftime('%H:%M')}. Wybierz metodę płatności.",
+        new_reservation.reservation_id,
     )
+
+
+def cancel_own_pending_reservation(patient_id: int, reservation_id: int) -> tuple[bool, str]:
+    """Pozwala pacjentowi dobrowolnie zwolnić własną nieopłaconą rezerwację PENDING."""
+    now = datetime.now()
+    reservation = db.session.scalars(
+        db.select(Reservation)
+        .where(
+            Reservation.reservation_id == reservation_id,
+            Reservation.patient_id == patient_id,
+        )
+        .with_for_update()
+    ).first()
+
+    if reservation is None or reservation.status != "PENDING" or not reservation.is_active:
+        return False, "Nie znaleziono aktywnej rezerwacji oczekującej na płatność."
+
+    reservation.status = "CANCELLED"
+    reservation.is_active = False
+    reservation.hold_expires_at = None
+    reservation.cancelled_at = now
+    reservation.cancellation_reason = "Anulowano przez pacjenta przed dokonaniem płatności."
+
+    for p in reservation.payments:
+        if p.status == "PENDING":
+            p.status = "CANCELLED"
+            p.is_code_used = True
+            p.is_active = False
+
+    db.session.commit()
+    return True, "Zwolniono tymczasową rezerwację terminu."

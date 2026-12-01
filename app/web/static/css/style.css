@@ -914,3 +914,225 @@ h1, h2, h3 {
 .patient-calendar-grid .cal-day-label {
     font-size: var(--patient-cal-status-font, 0.82rem);
 }
+/* ============================================================================
+   PORTFEL PACJENTA, OCZEKUJĄCE PŁATNOŚCI I OKNO WALIDACJI (BLIK / KARTA)
+   ============================================================================ */
+.payment-header-badges {
+    display: flex;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.wallet-balance-card,
+.timer-box {
+    display: flex;
+    flex-direction: column;
+    padding: 0.65rem 1rem;
+    border-radius: 6px;
+    border: 1px solid var(--border);
+    background-color: #eef4fa;
+    min-width: 185px;
+}
+
+.timer-box {
+    background-color: #fef3c7;
+    border-color: #f59e0b;
+}
+
+.wallet-balance-label,
+.timer-box-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: var(--muted);
+}
+
+.wallet-balance-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: var(--primary);
+}
+
+.timer-box-value {
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #92400e;
+    font-variant-numeric: tabular-nums;
+}
+
+.pending-hold-card {
+    border-left: 5px solid #f59e0b;
+    background-color: #fffbeb;
+}
+
+.hold-countdown-badge {
+    display: inline-block;
+    background-color: #fef3c7;
+    color: #92400e;
+    border: 1px solid #f59e0b;
+    padding: 0.2rem 0.55rem;
+    border-radius: 4px;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+.badge-info {
+    background-color: #dbeafe;
+    color: #1e40af;
+}
+
+.tx-amount-plus {
+    color: var(--success-text);
+    font-weight: 700;
+}
+
+.tx-amount-minus {
+    color: var(--danger-text);
+    font-weight: 700;
+}
+
+.booking-summary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+    gap: 0.85rem;
+}
+
+.summary-item {
+    background-color: #f9fafb;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.75rem 0.95rem;
+    display: flex;
+    flex-direction: column;
+}
+
+.summary-label {
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.summary-price {
+    color: var(--primary);
+    font-size: 1.15rem;
+}
+
+.payment-methods-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+    gap: 0.85rem;
+}
+
+.payment-method-card {
+    text-align: left;
+    padding: 1rem;
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    background-color: #ffffff;
+    cursor: pointer;
+    font-family: inherit;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.payment-method-card:hover {
+    border-color: var(--primary);
+    background-color: #f8fafc;
+}
+
+.method-card-active {
+    border-color: var(--primary);
+    background-color: #eef4fa;
+}
+
+.method-title {
+    font-size: 1.05rem;
+    font-weight: 700;
+    color: var(--primary);
+    margin-bottom: 0.25rem;
+}
+
+.method-desc {
+    font-size: 0.86rem;
+    color: var(--muted);
+}
+
+.payment-step-box {
+    margin-top: 1.25rem;
+    padding: 1.25rem;
+    background-color: #f9fafb;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+}
+
+.digit-inputs-row {
+    display: flex;
+    justify-content: center;
+    gap: 0.65rem;
+    margin-top: 0.75rem;
+}
+
+.code-digit-box {
+    width: 52px;
+    height: 60px;
+    text-align: center;
+    font-size: 1.65rem;
+    font-weight: 700;
+    color: var(--primary);
+    border: 2px solid var(--border);
+    border-radius: 8px;
+    background-color: #ffffff;
+}
+
+.code-digit-box:focus {
+    outline: none;
+    border-color: var(--primary);
+    box-shadow: 0 0 0 3px rgba(23, 74, 120, 0.2);
+}
+
+.generated-code-banner {
+    text-align: center;
+    font-size: 2.1rem;
+    font-weight: 800;
+    letter-spacing: 0.35rem;
+    color: var(--primary);
+    background-color: #eef4fa;
+    border: 2px dashed var(--primary);
+    border-radius: 8px;
+    padding: 0.85rem 1rem;
+    margin: 0.75rem 0;
+}
+
+.payment-spinner {
+    width: 46px;
+    height: 46px;
+    margin: 0 auto;
+    border: 5px solid #e5e7eb;
+    border-top-color: var(--primary);
+    border-radius: 50%;
+    animation: spinPayment 0.85s linear infinite;
+}
+
+@keyframes spinPayment {
+    to { transform: rotate(360deg); }
+}
+
+.success-icon-circle,
+.fail-icon-circle {
+    width: 52px;
+    height: 52px;
+    border-radius: 50%;
+    margin: 0 auto 0.75rem auto;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 1.6rem;
+    font-weight: 800;
+}
+
+.success-icon-circle {
+    background-color: var(--success-bg);
+    color: var(--success-text);
+}
+
+.fail-icon-circle {
+    background-color: var(--danger-bg);
+    color: var(--danger-text);
+}
