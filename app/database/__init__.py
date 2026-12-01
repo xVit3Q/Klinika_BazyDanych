@@ -1,3 +1,4 @@
+from datetime import datetime
 from typing import Any
 from flask_sqlalchemy import SQLAlchemy
 from sqlalchemy import inspect, text
@@ -16,6 +17,18 @@ EXPECTED_ERD_TABLES = [
     "payments",
 ]
 
+TABLES_WITH_SOFT_DELETE = {
+    "users",
+    "patients",
+    "therapists",
+    "specializations",
+    "therapist_specializations",
+    "schedule",
+    "reservations",
+    "payments",
+    "wallet_transactions",
+}
+
 
 def init_database() -> None:
     """Importuje wszystkie modele ERD i tworzy brakujące tabele w bazie MySQL."""
@@ -26,37 +39,72 @@ def init_database() -> None:
 
 def check_database_connection() -> dict[str, Any]:
     """
-    Sprawdza połączenie z serwerem MySQL, wersję silnika oraz listę utworzonych tabel.
-    Zwraca słownik diagnostyczny wykorzystywany przez warstwę webową.
+    Wymusza świeży odczyt z MySQL (bez cache sesji) i zwraca dokładne liczby
+    aktywnych oraz wszystkich rekordów w tabelach bazy danych.
     """
     try:
+        db.session.expire_all()
+        db.session.commit()
+
         version_row = db.session.execute(text("SELECT VERSION()")).scalar()
         inspector = inspect(db.engine)
         existing_tables = inspector.get_table_names()
 
+        tables_to_check = list(EXPECTED_ERD_TABLES)
+        if "wallet_transactions" in existing_tables and "wallet_transactions" not in tables_to_check:
+            tables_to_check.append("wallet_transactions")
+
         tables_status = []
-        for table_name in EXPECTED_ERD_TABLES:
+        for table_name in tables_to_check:
             exists = table_name in existing_tables
             row_count = None
+            active_count = None
+
             if exists:
-                row_count = db.session.execute(
-                    text(f"SELECT COUNT(*) FROM `{table_name}`")
-                ).scalar()
+                row_count = int(
+                    db.session.execute(text(f"SELECT COUNT(*) FROM `{table_name}`")).scalar() or 0
+                )
+                columns = {col["name"] for col in inspector.get_columns(table_name)}
+                if "is_active" in columns:
+                    if table_name == "reservations":
+                        active_count = int(
+                            db.session.execute(
+                                text(
+                                    "SELECT COUNT(*) FROM `reservations` "
+                                    "WHERE is_active = 1 AND status = 'CONFIRMED'"
+                                )
+                            ).scalar()
+                            or 0
+                        )
+                    else:
+                        active_count = int(
+                            db.session.execute(
+                                text(f"SELECT COUNT(*) FROM `{table_name}` WHERE is_active = 1")
+                            ).scalar()
+                            or 0
+                        )
+                else:
+                    active_count = row_count
+
             tables_status.append(
                 {
                     "name": table_name,
                     "exists": exists,
                     "row_count": row_count,
+                    "active_count": active_count,
                 }
             )
 
-        all_tables_ready = all(item["exists"] for item in tables_status)
+        all_tables_ready = all(
+            item["exists"] for item in tables_status if item["name"] in EXPECTED_ERD_TABLES
+        )
 
         return {
             "connected": True,
             "mysql_version": version_row,
             "all_tables_ready": all_tables_ready,
             "tables": tables_status,
+            "checked_at": datetime.now().strftime("%H:%M:%S"),
             "error": None,
         }
     except SQLAlchemyError as exc:
@@ -66,8 +114,9 @@ def check_database_connection() -> dict[str, Any]:
             "mysql_version": None,
             "all_tables_ready": False,
             "tables": [
-                {"name": name, "exists": False, "row_count": None}
+                {"name": name, "exists": False, "row_count": None, "active_count": None}
                 for name in EXPECTED_ERD_TABLES
             ],
+            "checked_at": datetime.now().strftime("%H:%M:%S"),
             "error": str(exc.orig) if getattr(exc, "orig", None) else str(exc),
         }

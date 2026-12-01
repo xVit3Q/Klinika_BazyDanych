@@ -74,9 +74,9 @@
                         <a href="{{ url_for('patient.profile') }}" class="nav-profile-btn">Profil</a>
                     {% elif current_user.is_therapist %}
                         {% if header_therapist_balance is not none %}
-                            <a href="{{ url_for('therapist.dashboard', tab='wallet') }}"
+                            <a href="{{ url_for('therapist.profile') }}"
                                class="nav-wallet-pill"
-                               title="Przejdź do historii salda">
+                               title="Przejdź do profilu i historii salda">
                                 Saldo: {{ header_therapist_balance }} PLN
                             </a>
                         {% endif %}
@@ -92,10 +92,10 @@
                             <span class="nav-user-name">Podgląd pacjenta</span>
                         {% endif %}
                         <a href="{{ url_for('patient.profile') }}" class="nav-profile-btn">Profil</a>
-                    {% elif current_user.is_admin and therapist is defined and therapist is not none %}
-                        <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id, tab='wallet') }}"
+                   {% elif current_user.is_admin and therapist is defined and therapist is not none %}
+                        <a href="{{ url_for('admin.therapist_profile', therapist_id=therapist.therapist_id) }}"
                            class="nav-wallet-pill"
-                           title="Saldo podglądanego terapeuty">
+                           title="Przejdź do profilu i historii salda terapeuty">
                             Saldo: {{ '%.2f'|format(therapist.balance) }} PLN
                         </a>
                         <span class="nav-user-name">{{ therapist.user.full_name }}</span>

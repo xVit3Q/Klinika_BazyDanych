@@ -2,14 +2,11 @@
 
 {% set is_admin_view = is_admin_preview | default(false) %}
 
-{# Centralne definicje adresów URL dla trybu terapeuty oraz podglądu administratora #}
 {% if is_admin_view %}
     {% set profile_url = url_for('admin.therapist_profile', therapist_id=therapist.therapist_id) %}
-    {% set manage_schedule_base = 'admin.manage_therapist_schedule' %}
     {% set cancel_day_url = url_for('admin.cancel_therapist_day_route', therapist_id=therapist.therapist_id) %}
 {% else %}
     {% set profile_url = url_for('therapist.profile') %}
-    {% set manage_schedule_base = 'therapist.manage_schedule' %}
     {% set cancel_day_url = url_for('therapist.cancel_day_route') %}
 {% endif %}
 
@@ -60,14 +57,14 @@
 {% endif %}
 
 {# ============================================================================
-   NAGŁÓWEK PANELU TERAPEUTY I PASEK ZAKŁADEK
+   NAGŁÓWEK PANELU TERAPEUTY I PASEK ZAKŁADEK (BEZ POWIELONEGO SALDA)
    ============================================================================ #}
 <section class="card">
     <div class="section-header">
         <div>
             <h1>Panel terapeuty — {{ therapist.user.full_name }}</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Zarządzaj nadchodzącymi wizytami, grafikiem pracy oraz rozliczeniami konsultacji.
+                Zarządzaj wizytami oraz swoim grafikiem pracy.
             </p>
         </div>
 
@@ -89,38 +86,40 @@
            class="tab-link {% if active_tab == 'schedule' %}tab-active{% endif %}">
             Mój grafik
         </a>
-        <a href="{{ panel_url(tab='wallet') }}"
-           class="tab-link {% if active_tab == 'wallet' %}tab-active{% endif %}">
-            Saldo i transakcje
-        </a>
     </div>
 </section>
 
 {# ============================================================================
-   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (NAJBLIŻSZE 7 DNI)
+   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — ZWIJANE / ROZWIJANE DNI)
    ============================================================================ #}
 {% if active_tab == 'visits' %}
 <section class="card">
-    <h2>Nadchodzące wizyty (najbliższe 7 dni)</h2>
-    <p class="subtitle">
-        Zestawienie potwierdzonych rezerwacji w układzie dziennym. Odwołanie wizyty automatycznie zwraca 100% opłaty pacjentowi.
-    </p>
+    <h2 style="margin-bottom: 1rem;">Nadchodzące wizyty</h2>
 
     <div class="week-days-list">
         {% for day_block in upcoming_week %}
-            <div class="week-day-block">
-                <div class="week-day-header">
-                    <span>{{ day_block.day_label }}</span>
-                    {% if day_block.is_today %}
-                        <span class="today-pill">Dzisiaj</span>
-                    {% endif %}
-                </div>
+            <details class="week-day-block">
+                <summary class="week-day-header week-day-summary">
+                    <div class="week-day-title-group">
+                        <span>{{ day_block.header_label }}</span>
+                        {% if day_block.is_today %}
+                            <span class="today-pill">Dzisiaj</span>
+                        {% endif %}
+                    </div>
 
-                {% if day_block.reservations %}
+                    <div class="week-day-meta-group">
+                        <span class="week-day-count-pill {% if day_block.visits_count > 0 %}count-has-visits{% endif %}">
+                            {{ day_block.visits_count_label }}
+                        </span>
+                        <span class="week-day-toggle-hint"></span>
+                    </div>
+                </summary>
+
+                {% if day_block.visits %}
                     <table class="data-table" style="margin-top: 0;">
                         <thead>
                             <tr>
-                                <th style="width: 125px;">Godzina</th>
+                                <th style="width: 130px;">Godzina</th>
                                 <th>Pacjent</th>
                                 <th>Specjalizacja</th>
                                 <th style="width: 115px;">Koszt</th>
@@ -129,32 +128,32 @@
                             </tr>
                         </thead>
                         <tbody>
-                            {% for res in day_block.reservations %}
+                            {% for res in day_block.visits %}
+                                {% set paid_online = res.payments | selectattr('status', 'equalto', 'PAID') | list | length > 0 %}
+                                {% set patient_name = res.patient.user.full_name if res.patient and res.patient.user else ('Pacjent #' ~ res.patient_id) %}
+                                {% set spec_name = res.therapist_specialization.specialization.name if res.therapist_specialization and res.therapist_specialization.specialization else '' %}
+                                {% set time_range = res.start_at.strftime('%H:%M') ~ '–' ~ res.end_at.strftime('%H:%M') %}
                                 <tr>
-                                    <td><strong>{{ res.time_label }}</strong></td>
+                                    <td><strong>{{ time_range }}</strong></td>
                                     <td>
-                                        <div><strong>{{ res.patient_name }}</strong></div>
-                                        {% if res.patient_phone %}
-                                            <div class="text-muted" style="font-size: 0.84rem;">tel. {{ res.patient_phone }}</div>
+                                        <div><strong>{{ patient_name }}</strong></div>
+                                        {% if res.patient and res.patient.phone_number %}
+                                            <div class="text-muted" style="font-size: 0.84rem;">tel. {{ res.patient.phone_number }}</div>
                                         {% endif %}
                                     </td>
-                                    <td>{{ res.specialization_name }}</td>
-                                    <td>{{ res.price_formatted }}</td>
+                                    <td>{{ spec_name }}</td>
+                                    <td>{{ '%.2f'|format(res.price_at_booking) }} PLN</td>
                                     <td>
-                                        {% if res.paid_online %}
-                                            <span class="badge badge-success" style="margin-bottom: 0;">
-                                                {{ res.payment_badge }}
-                                            </span>
+                                        {% if paid_online %}
+                                            <span class="badge badge-success" style="margin-bottom: 0;">Opłacona online</span>
                                         {% else %}
-                                            <span class="badge badge-info" style="margin-bottom: 0;">
-                                                {{ res.payment_badge }}
-                                            </span>
+                                            <span class="badge badge-info" style="margin-bottom: 0;">Płatność na miejscu</span>
                                         {% endif %}
                                     </td>
                                     <td>
                                         <form method="POST"
                                               action="{{ cancel_reservation_url(res.reservation_id) }}"
-                                              data-confirm="Czy na pewno chcesz odwołać wizytę pacjenta {{ res.patient_name }} ({{ res.time_label }})?"
+                                              data-confirm="Czy na pewno chcesz odwołać wizytę pacjenta {{ patient_name }} ({{ time_range }})?"
                                               onsubmit="return confirm(this.dataset.confirm);">
                                             <input type="hidden" name="return_tab" value="visits">
                                             <button type="submit" class="btn-danger btn-sm">Odwołaj wizytę</button>
@@ -167,7 +166,7 @@
                 {% else %}
                     <div class="week-day-empty">Brak zaplanowanych wizyt w tym dniu.</div>
                 {% endif %}
-            </div>
+            </details>
         {% endfor %}
     </div>
 </section>
@@ -179,20 +178,20 @@
 <section class="card">
     <h2>Zakończone wizyty</h2>
     <p class="subtitle">
-        Historia odbytych konsultacji wraz z możliwością potwierdzenia uregulowania płatności gotówką/kartą w gabinecie.
+        Historia odbytych konsultacji wraz z możliwością potwierdzenia uregulowania płatności w gabinecie.
     </p>
 
     {% if completed_visits %}
         <table class="data-table">
             <thead>
                 <tr>
-                    <th style="width: 145px;">Data</th>
-                    <th style="width: 120px;">Godzina</th>
+                    <th style="width: 185px;">Data</th>
+                    <th style="width: 125px;">Godzina</th>
                     <th>Pacjent</th>
                     <th>Specjalizacja</th>
                     <th style="width: 110px;">Kwota</th>
-                    <th style="width: 185px;">Status rozliczenia</th>
-                    <th style="width: 185px;">Akcja</th>
+                    <th style="width: 215px;">Status rozliczenia</th>
+                    <th style="width: 165px;">Akcja</th>
                 </tr>
             </thead>
             <tbody>
@@ -204,18 +203,12 @@
                         <td>{{ visit.specialization_name }}</td>
                         <td><strong>{{ visit.price_formatted }}</strong></td>
                         <td>
-                            {% if visit.is_settled %}
-                                <span class="badge badge-success" style="margin-bottom: 0;">
-                                    {{ visit.payment_status_label }}
-                                </span>
-                            {% else %}
-                                <span class="badge badge-danger" style="margin-bottom: 0;">
-                                    {{ visit.payment_status_label }}
-                                </span>
-                            {% endif %}
+                            <span class="badge badge-{{ visit.payment_badge }}" style="margin-bottom: 0;">
+                                {{ visit.payment_status_label }}
+                            </span>
                         </td>
                         <td>
-                            {% if visit.can_settle_onsite %}
+                            {% if visit.can_settle_on_site %}
                                 <form method="POST"
                                       action="{{ settle_onsite_url(visit.reservation_id) }}"
                                       data-confirm="Potwierdzić przyjęcie płatności na miejscu ({{ visit.price_formatted }}) od pacjenta {{ visit.patient_name }}?"
@@ -238,7 +231,7 @@
 </section>
 
 {# ============================================================================
-   ZAKŁADKA 3: INTERAKTYWNY GRAFIK PRACY
+   ZAKŁADKA 3: INTERAKTYWNY PODGLĄD GRAFIKU PRACY Z KALENDARZEM I LEGENDĄ
    ============================================================================ #}
 {% elif active_tab == 'schedule' %}
 <section class="card">
@@ -266,12 +259,16 @@
             <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
         {% endif %}
 
-        <div class="calendar-month-title">{{ calendar_data.month_title }}</div>
+        <div class="calendar-month-title">{{ calendar_data.month_name }} {{ calendar_data.year }}</div>
 
-        <a href="{{ panel_url(tab='schedule', year=calendar_data.next_year, month=calendar_data.next_month) }}"
-           class="btn-secondary btn-sm">
-            Następny miesiąc &rarr;
-        </a>
+        {% if calendar_data.can_go_next %}
+            <a href="{{ panel_url(tab='schedule', year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
     </div>
 
     <div class="calendar-grid">
@@ -279,21 +276,24 @@
             <div class="calendar-weekday">{{ weekday }}</div>
         {% endfor %}
 
-        {% for cell in calendar_data.cells %}
-            {% if cell.is_empty %}
-                <div class="calendar-cell calendar-empty"></div>
-            {% else %}
-                <a href="{{ panel_url(tab='schedule', year=calendar_data.year, month=calendar_data.month, day=cell.iso_date) }}"
-                   class="calendar-cell {{ cell.status_class }} {% if cell.is_selected %}cal-selected{% endif %}">
-                    <span class="cal-day-num">{{ cell.day_num }}</span>
-                    <div>
-                        <div class="cal-day-label">{{ cell.status_label }}</div>
-                        {% if cell.shifts_label %}
-                            <div class="cal-day-shifts">{{ cell.shifts_label }}</div>
-                        {% endif %}
-                    </div>
-                </a>
-            {% endif %}
+        {% for week in calendar_data.weeks %}
+            {% for cell in week %}
+                {% if cell is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% else %}
+                    {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == cell.iso %}
+                    <a href="{{ panel_url(tab='schedule', year=calendar_data.year, month=calendar_data.month, day=cell.iso) }}"
+                       class="calendar-cell cal-status-{{ cell.color_status }} {% if is_selected %}cal-selected{% endif %}">
+                        <span class="cal-day-num">{{ cell.day_number }}</span>
+                        <div>
+                            <div class="cal-day-label">{{ cell.status_label }}</div>
+                            {% if cell.shifts %}
+                                <div class="cal-day-shifts">{{ cell.shifts | join(', ') }}</div>
+                            {% endif %}
+                        </div>
+                    </a>
+                {% endif %}
+            {% endfor %}
         {% endfor %}
     </div>
 
@@ -313,7 +313,7 @@
                    class="btn-secondary btn-sm">
                     &larr; Poprzedni dzień
                 </a>
-                <div class="day-stepper-title">{{ day_info.full_label }}</div>
+                <div class="day-stepper-title">{{ day_info.display_label }}</div>
                 <a href="{{ panel_url(tab='schedule', year=day_info.next_year, month=day_info.next_month, day=day_info.next_iso) }}"
                    class="btn-secondary btn-sm">
                     Następny dzień &rarr;
@@ -332,7 +332,7 @@
 
                 <div class="action-buttons">
                     {% if not day_info.is_past %}
-                        <a href="{{ manage_schedule_url(year=calendar_data.year, month=calendar_data.month, day=day_info.iso_date) }}"
+                        <a href="{{ manage_schedule_url(year=calendar_data.year, month=calendar_data.month, day=day_info.iso) }}"
                            class="btn-secondary btn-sm">
                             Dodaj / edytuj godziny
                         </a>
@@ -341,9 +341,9 @@
                     {% if day_info.can_cancel_day %}
                         <form method="POST"
                               action="{{ cancel_day_url }}"
-                              data-confirm="Czy na pewno chcesz odwołać cały dzień pracy ({{ day_info.iso_date }})? Wszystkie wizyty z tego dnia zostaną anulowane ze zwrotem środków pacjentom."
+                              data-confirm="Czy na pewno chcesz odwołać cały dzień pracy ({{ day_info.iso }})? Wszystkie wizyty z tego dnia zostaną anulowane."
                               onsubmit="return confirm(this.dataset.confirm);">
-                            <input type="hidden" name="work_date" value="{{ day_info.iso_date }}">
+                            <input type="hidden" name="work_date" value="{{ day_info.iso }}">
                             <button type="submit" class="btn-danger btn-sm">Odwołaj cały dzień</button>
                         </form>
                     {% endif %}
@@ -354,28 +354,32 @@
                 <table class="data-table">
                     <thead>
                         <tr>
-                            <th style="width: 125px;">Godzina</th>
+                            <th style="width: 130px;">Godzina</th>
                             <th>Pacjent</th>
                             <th>Specjalizacja</th>
-                            <th style="width: 155px;">Płatność</th>
+                            <th style="width: 165px;">Płatność</th>
                             <th style="width: 135px;">Akcja</th>
                         </tr>
                     </thead>
                     <tbody>
                         {% for res in day_info.reservations %}
+                            {% set paid_online = res.payments | selectattr('status', 'equalto', 'PAID') | list | length > 0 %}
+                            {% set patient_name = res.patient.user.full_name if res.patient and res.patient.user else ('Pacjent #' ~ res.patient_id) %}
+                            {% set spec_name = res.therapist_specialization.specialization.name if res.therapist_specialization and res.therapist_specialization.specialization else '' %}
+                            {% set time_range = res.start_at.strftime('%H:%M') ~ '–' ~ res.end_at.strftime('%H:%M') %}
                             <tr>
-                                <td><strong>{{ res.time_label }}</strong></td>
-                                <td>{{ res.patient_name }}</td>
-                                <td>{{ res.specialization_name }}</td>
-                                <td>{{ res.payment_badge }}</td>
+                                <td><strong>{{ time_range }}</strong></td>
+                                <td>{{ patient_name }}</td>
+                                <td>{{ spec_name }}</td>
+                                <td>{{ 'Opłacona online' if paid_online else 'Płatność na miejscu' }}</td>
                                 <td>
                                     {% if not day_info.is_past %}
                                         <form method="POST"
                                               action="{{ cancel_reservation_url(res.reservation_id) }}"
-                                              data-confirm="Odwołać wizytę pacjenta {{ res.patient_name }} o godz. {{ res.time_label }}?"
+                                              data-confirm="Odwołać wizytę pacjenta {{ patient_name }} o godz. {{ time_range }}?"
                                               onsubmit="return confirm(this.dataset.confirm);">
                                             <input type="hidden" name="return_tab" value="schedule">
-                                            <input type="hidden" name="work_date" value="{{ day_info.iso_date }}">
+                                            <input type="hidden" name="work_date" value="{{ day_info.iso }}">
                                             <button type="submit" class="btn-danger btn-sm">Odwołaj</button>
                                         </form>
                                     {% else %}
@@ -390,57 +394,6 @@
                 <p class="text-muted" style="margin-top: 0.75rem;">Brak zapisanych wizyt w wybranym dniu.</p>
             {% endif %}
         </div>
-    {% endif %}
-</section>
-
-{# ============================================================================
-   ZAKŁADKA 4: SALDO I HISTORIA TRANSAKCJI TERAPEUTY
-   ============================================================================ #}
-{% elif active_tab == 'wallet' %}
-<section class="card">
-    <div class="section-header" style="margin-bottom: 1rem;">
-        <div>
-            <h2 style="margin-bottom: 0.2rem;">Wirtualne saldo i historia transakcji</h2>
-            <p class="subtitle" style="margin-bottom: 0;">
-                Rejestr wpływów z konsultacji, korekt zwrotów oraz salda początkowego konta.
-            </p>
-        </div>
-
-        <div class="wallet-balance-card">
-            <span class="wallet-balance-label">Aktualne saldo konta</span>
-            <span class="wallet-balance-value">{{ wallet_balance }} PLN</span>
-        </div>
-    </div>
-
-    {% if wallet_transactions %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th style="width: 155px;">Data i godzina</th>
-                    <th style="width: 195px;">Rodzaj operacji</th>
-                    <th>Opis</th>
-                    <th style="width: 130px;">Kwota</th>
-                    <th style="width: 135px;">Saldo po</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for tx in wallet_transactions %}
-                    <tr>
-                        <td>{{ tx.created_at_label }}</td>
-                        <td><strong>{{ tx.type_label }}</strong></td>
-                        <td>{{ tx.description }}</td>
-                        <td>
-                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
-                                {{ tx.amount_formatted }}
-                            </span>
-                        </td>
-                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji na koncie.</p>
     {% endif %}
 </section>
 {% endif %}

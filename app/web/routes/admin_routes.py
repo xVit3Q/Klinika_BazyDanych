@@ -66,7 +66,9 @@ def health_check():
     diagnostics = get_system_diagnostics()
     db_status = diagnostics["db_status"]
     http_code = 200 if db_status["connected"] and db_status["all_tables_ready"] else 503
-    return jsonify(
+
+    # 1. Tworzymy obiekt odpowiedzi Flask (zamiast od razu robić return)
+    response = jsonify(
         {
             "status": "ok" if http_code == 200 else "degraded",
             "database": diagnostics["db_name"],
@@ -74,9 +76,17 @@ def health_check():
             "mysql_version": db_status["mysql_version"],
             "all_tables_ready": db_status["all_tables_ready"],
             "tables": db_status["tables"],
+            "checked_at": db_status.get("checked_at"),
             "error": db_status["error"],
         }
-    ), http_code
+    )
+
+    # 2. Ustawiamy kod statusu HTTP oraz nagłówek odpowiedzi
+    response.status_code = http_code
+    response.headers["Cache-Control"] = "no-store"
+
+    # 3. Zwracamy gotowy obiekt odpowiedzi
+    return response
 
 
 # ==============================================================================

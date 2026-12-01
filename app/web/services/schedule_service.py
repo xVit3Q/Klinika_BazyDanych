@@ -37,6 +37,22 @@ POLISH_MONTHS = [
     "Grudzień",
 ]
 
+POLISH_MONTHS_GENITIVE = [
+    "",
+    "stycznia",
+    "lutego",
+    "marca",
+    "kwietnia",
+    "maja",
+    "czerwca",
+    "lipca",
+    "sierpnia",
+    "września",
+    "października",
+    "listopada",
+    "grudnia",
+]
+
 POLISH_WEEKDAYS = [
     "Poniedziałek",
     "Wtorek",
@@ -740,5 +756,305 @@ def build_therapist_dashboard_context(therapist, is_admin_preview: bool = False)
         "schedule_rules": CLINIC_SCHEDULE_TABLE,
         "wallet_balance": f"{Decimal(therapist.balance):.2f}",
         "wallet_transactions": get_therapist_wallet_transactions(therapist.therapist_id),
+        "is_admin_preview": is_admin_preview,
+    }
+def _format_visits_count_label(count: int) -> str:
+    if count == 0:
+        return "Brak wizyt"
+    if count == 1:
+        return "1 wizyta"
+    if 2 <= count % 10 <= 4 and not (12 <= count % 100 <= 14):
+        return f"{count} wizyty"
+    return f"{count} wizyt"
+
+
+def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
+    """Zwraca nadchodzące 14 dni (2 tygodnie) pogrupowane dziennie z liczbą wizyt."""
+    release_expired_pending_reservations(commit=True)
+
+    now = datetime.now()
+    today = now.date()
+    days_ahead = 14
+    end_date = today + timedelta(days=days_ahead - 1)
+
+    window_start = datetime.combine(today, time.min)
+    window_end = datetime.combine(end_date, time.max)
+
+    stmt = (
+        db.select(Reservation)
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist_id,
+            _blocking_reservation_sql_filter(now),
+            Reservation.start_at >= window_start,
+            Reservation.start_at <= window_end,
+        )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.patient).joinedload(Patient.user),
+            joinedload(Reservation.payments),
+        )
+        .order_by(Reservation.start_at.asc())
+    )
+    reservations = list(db.session.scalars(stmt).unique().all())
+
+    visits_by_date: dict[date, list[Reservation]] = {}
+    for res in reservations:
+        visits_by_date.setdefault(res.start_at.date(), []).append(res)
+
+    grouped_days: list[dict[str, Any]] = []
+    for offset in range(days_ahead):
+        day_obj = today + timedelta(days=offset)
+        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
+        month_genitive = POLISH_MONTHS_GENITIVE[day_obj.month]
+        header_label = f"{weekday_name} — {day_obj.day} {month_genitive}"
+        day_visits = visits_by_date.get(day_obj, [])
+
+        grouped_days.append(
+            {
+                "date": day_obj,
+                "iso": day_obj.isoformat(),
+                "header_label": header_label,
+                "is_today": offset == 0,
+                "visits": day_visits,
+                "visits_count": len(day_visits),
+                "visits_count_label": _format_visits_count_label(len(day_visits)),
+            }
+        )
+
+    return grouped_days
+
+
+def get_today_schedule_constraints() -> dict[str, Any]:
+    now = datetime.now()
+    min_h = CLINIC_SCHEDULE_TABLE["work_day_start_hour"]
+    max_h = CLINIC_SCHEDULE_TABLE["work_day_end_hour"]
+
+    earliest_today_start = max(min_h, now.hour + 1)
+    can_schedule_today = earliest_today_start < max_h
+
+    return {
+        "today_iso": now.date().isoformat(),
+        "current_time_str": now.strftime("%H:%M"),
+        "earliest_today_start_hour": earliest_today_start,
+        "can_schedule_today": can_schedule_today,
+    }
+
+
+def build_therapist_month_calendar(
+    therapist: Therapist,
+    year: int,
+    month: int,
+    selected_day_str: str | None = None,
+) -> dict[str, Any]:
+    release_expired_pending_reservations(commit=True)
+
+    now = datetime.now()
+    today = now.date()
+    year, month, can_go_prev, can_go_next = clamp_calendar_month(year, month)
+
+    month_start = datetime(year, month, 1, 0, 0, 0)
+    last_day_num = calendar.monthrange(year, month)[1]
+    month_end = datetime(year, month, last_day_num, 23, 59, 59)
+
+    schedules = db.session.scalars(
+        db.select(Schedule)
+        .where(
+            Schedule.therapist_id == therapist.therapist_id,
+            Schedule.is_active.is_(True),
+            Schedule.start_at >= month_start,
+            Schedule.start_at <= month_end,
+        )
+        .order_by(Schedule.start_at.asc())
+    ).all()
+
+    reservations = db.session.scalars(
+        db.select(Reservation)
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist.therapist_id,
+            _blocking_reservation_sql_filter(now),
+            Reservation.start_at >= month_start,
+            Reservation.start_at <= month_end,
+        )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.patient).joinedload(Patient.user),
+            joinedload(Reservation.payments),
+        )
+        .order_by(Reservation.start_at.asc())
+    ).unique().all()
+
+    schedules_by_date: dict[date, list[Schedule]] = {}
+    for s in schedules:
+        schedules_by_date.setdefault(s.start_at.date(), []).append(s)
+
+    reservations_by_date: dict[date, list[Reservation]] = {}
+    for r in reservations:
+        reservations_by_date.setdefault(r.start_at.date(), []).append(r)
+
+    active_specs = [
+        link.specialization
+        for link in therapist.therapist_specializations
+        if link.is_active and link.specialization and link.specialization.is_active
+    ]
+    if active_specs:
+        min_duration = min(
+            get_specialization_config(spec.name)["duration_minutes"]
+            for spec in active_specs
+        )
+    else:
+        min_duration = CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
+
+    cal = calendar.Calendar(firstweekday=0)
+    weeks_data: list[list[dict[str, Any] | None]] = []
+    days_lookup: dict[str, dict[str, Any]] = {}
+
+    for week in cal.monthdatescalendar(year, month):
+        week_row: list[dict[str, Any] | None] = []
+        for day_obj in week:
+            if day_obj.month != month:
+                week_row.append(None)
+                continue
+
+            day_iso = day_obj.isoformat()
+            day_schedules = schedules_by_date.get(day_obj, [])
+            day_reservations = reservations_by_date.get(day_obj, [])
+            visits_count = len(day_reservations)
+
+            if not day_schedules:
+                color_status = "none"
+                status_label = "Brak dyżuru"
+            else:
+                min_slots = calculate_available_slots(
+                    day_schedules, day_reservations, min_duration
+                )
+                if len(min_slots) == 0:
+                    color_status = "red"
+                    status_label = "Brak wolnych miejsc"
+                elif visits_count == CALENDAR_STATUS_TABLE["green_max_visits"]:
+                    color_status = "green"
+                    status_label = "Dzień wolny"
+                else:
+                    color_status = "blue"
+                    status_label = _format_visits_count_label(visits_count)
+
+            slots_by_specialization = []
+            if day_schedules:
+                if active_specs:
+                    for spec in active_specs:
+                        cfg = get_specialization_config(spec.name)
+                        slots = calculate_available_slots(
+                            day_schedules, day_reservations, cfg["duration_minutes"]
+                        )
+                        slots_by_specialization.append(
+                            {
+                                "specialization_name": spec.name,
+                                "duration_minutes": cfg["duration_minutes"],
+                                "slots": slots,
+                            }
+                        )
+                else:
+                    default_dur = CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
+                    slots_by_specialization.append(
+                        {
+                            "specialization_name": "Standardowa konsultacja",
+                            "duration_minutes": default_dur,
+                            "slots": calculate_available_slots(
+                                day_schedules, day_reservations, default_dur
+                            ),
+                        }
+                    )
+
+            shifts_labels = [
+                f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
+                for s in day_schedules
+            ]
+
+            prev_d = day_obj - timedelta(days=1)
+            next_d = day_obj + timedelta(days=1)
+
+            day_info = {
+                "date": day_obj,
+                "iso": day_iso,
+                "day_number": day_obj.day,
+                "weekday_index": day_obj.weekday(),
+                "is_past": day_obj < today,
+                "display_label": f"{POLISH_WEEKDAYS[day_obj.weekday()]} — {day_obj.day} {POLISH_MONTHS_GENITIVE[day_obj.month]}",
+                "color_status": color_status,
+                "status_label": status_label,
+                "visits_count": visits_count,
+                "reservations": day_reservations,
+                "shifts": shifts_labels,
+                "has_schedule": bool(day_schedules),
+                "can_cancel_day": bool(day_schedules) and day_obj >= today,
+                "slots_by_specialization": slots_by_specialization,
+                "prev_iso": prev_d.isoformat(),
+                "prev_year": prev_d.year,
+                "prev_month": prev_d.month,
+                "next_iso": next_d.isoformat(),
+                "next_year": next_d.year,
+                "next_month": next_d.month,
+            }
+            days_lookup[day_iso] = day_info
+            week_row.append(day_info)
+
+        weeks_data.append(week_row)
+
+    prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+    selected_day_info = days_lookup.get(selected_day_str) if selected_day_str else None
+
+    return {
+        "year": year,
+        "month": month,
+        "month_name": POLISH_MONTHS[month],
+        "can_go_prev": can_go_prev,
+        "can_go_next": can_go_next,
+        "prev_year": prev_year,
+        "prev_month": prev_month,
+        "next_year": next_year,
+        "next_month": next_month,
+        "weeks": weeks_data,
+        "selected_day": selected_day_info,
+    }
+
+
+def build_therapist_dashboard_context(therapist, is_admin_preview: bool = False) -> dict:
+    """Buduje kompletny słownik danych dla wspólnego widoku therapist/dashboard.html."""
+    from flask import request
+    from app.web.services.payment_service import ensure_therapist_wallet_ready
+
+    ensure_therapist_wallet_ready(therapist.therapist_id)
+
+    active_tab = request.args.get("tab", "visits")
+    if active_tab not in {"visits", "completed", "schedule"}:
+        active_tab = "visits"
+
+    today = date.today()
+    year = request.args.get("year", default=today.year, type=int)
+    month = request.args.get("month", default=today.month, type=int)
+    if not (1 <= month <= 12):
+        month = today.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    return {
+        "therapist": therapist,
+        "active_tab": active_tab,
+        "upcoming_week": get_upcoming_week_grouped(therapist.therapist_id),
+        "completed_visits": get_therapist_completed_visits(therapist.therapist_id),
+        "calendar_data": build_therapist_month_calendar(
+            therapist=therapist,
+            year=year,
+            month=month,
+            selected_day_str=selected_day,
+        ),
+        "schedule_rules": CLINIC_SCHEDULE_TABLE,
+        "wallet_balance": f"{Decimal(therapist.balance):.2f}",
         "is_admin_preview": is_admin_preview,
     }

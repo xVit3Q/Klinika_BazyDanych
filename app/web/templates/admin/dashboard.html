@@ -4,10 +4,23 @@
 
 {% block content %}
 <section class="card">
-    <h1>Panel administratora — Status systemu</h1>
-    <p class="subtitle">
-        Widok administracyjny z podglądem połączenia z bazą danych MySQL oraz stanu tabel ERD.
-    </p>
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Panel administratora — Status systemu</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Podgląd połączenia z bazą danych MySQL oraz liczby rekordów w czasie rzeczywistym.
+            </p>
+        </div>
+
+        <div class="action-buttons">
+            <span class="text-muted" style="font-size: 0.86rem;">
+                Aktualizacja: <strong id="dbLastCheckedAt">{{ diagnostics.db_status.checked_at }}</strong>
+            </span>
+            <button type="button" id="refreshDbStatusBtn" class="btn-secondary btn-sm">
+                Odśwież teraz
+            </button>
+        </div>
+    </div>
 
     <div class="status-grid">
         <div class="status-box">
@@ -22,15 +35,15 @@
         <div class="status-box">
             <h3>Status połączenia z MySQL</h3>
             {% if diagnostics.db_status.connected %}
-                <p class="badge badge-success">POŁĄCZONO Z BAZĄ DANYCH</p>
+                <p id="dbConnBadge" class="badge badge-success">POŁĄCZONO Z BAZĄ DANYCH</p>
                 <p><strong>Wersja serwera MySQL:</strong> {{ diagnostics.db_status.mysql_version }}</p>
                 {% if diagnostics.db_status.all_tables_ready %}
-                    <p class="text-success">Wszystkie 8 tabel z diagramu ERD zostało poprawnie utworzonych.</p>
+                    <p class="text-success">Wszystkie tabele z diagramu ERD są aktywne i gotowe.</p>
                 {% else %}
                     <p class="text-warning">Połączono z bazą, ale brakuje części tabel. Uruchom: <code>flask init-db</code></p>
                 {% endif %}
             {% else %}
-                <p class="badge badge-danger">BŁĄD POŁĄCZENIA Z BAZĄ</p>
+                <p id="dbConnBadge" class="badge badge-danger">BŁĄD POŁĄCZENIA Z BAZĄ</p>
                 <p class="error-detail">{{ diagnostics.db_status.error }}</p>
             {% endif %}
         </div>
@@ -38,30 +51,82 @@
 </section>
 
 <section class="card">
-    <h2>Weryfikacja tabel z diagramu ERD (8 encji)</h2>
+    <h2>Weryfikacja tabel w bazie danych</h2>
     <table class="data-table">
         <thead>
             <tr>
                 <th>Nazwa tabeli w MySQL</th>
                 <th>Status w bazie</th>
-                <th>Liczba rekordów</th>
+                <th>Aktywne rekordy</th>
+                <th>Wszystkie wiersze w tabeli</th>
             </tr>
         </thead>
-        <tbody>
+        <tbody id="dbTablesBody">
             {% for table in diagnostics.db_status.tables %}
-                <tr>
+                <tr data-table-name="{{ table.name }}">
                     <td><code>{{ table.name }}</code></td>
-                    <td>
+                    <td class="col-status">
                         {% if table.exists %}
-                            <span class="badge badge-success">Utworzona</span>
+                            <span class="badge badge-success" style="margin-bottom: 0;">Utworzona</span>
                         {% else %}
-                            <span class="badge badge-danger">Brak tabeli</span>
+                            <span class="badge badge-danger" style="margin-bottom: 0;">Brak tabeli</span>
                         {% endif %}
                     </td>
-                    <td>{{ table.row_count if table.row_count is not none else "-" }}</td>
+                    <td class="col-active">
+                        <strong>{{ table.active_count if table.active_count is not none else "-" }}</strong>
+                    </td>
+                    <td class="col-total text-muted">
+                        {{ table.row_count if table.row_count is not none else "-" }}
+                    </td>
                 </tr>
             {% endfor %}
         </tbody>
     </table>
 </section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const healthUrl = "{{ url_for('admin.health_check') }}";
+    const lastCheckedEl = document.getElementById("dbLastCheckedAt");
+    const refreshBtn = document.getElementById("refreshDbStatusBtn");
+    const tbody = document.getElementById("dbTablesBody");
+
+    async function refreshDiagnostics() {
+        try {
+            const response = await fetch(healthUrl, {
+                cache: "no-store",
+                headers: { "Accept": "application/json" }
+            });
+            const data = await response.json();
+
+            if (data.checked_at && lastCheckedEl) {
+                lastCheckedEl.textContent = data.checked_at;
+            }
+
+            if (Array.isArray(data.tables) && tbody) {
+                data.tables.forEach(function (tbl) {
+                    const row = tbody.querySelector('tr[data-table-name="' + tbl.name + '"]');
+                    if (!row) return;
+                    const activeCell = row.querySelector(".col-active strong");
+                    const totalCell = row.querySelector(".col-total");
+                    if (activeCell) {
+                        activeCell.textContent = tbl.active_count !== null && tbl.active_count !== undefined ? tbl.active_count : "-";
+                    }
+                    if (totalCell) {
+                        totalCell.textContent = tbl.row_count !== null && tbl.row_count !== undefined ? tbl.row_count : "-";
+                    }
+                });
+            }
+        } catch (err) {
+            // Ciche pominięcie błędu sieciowego przy odświeżaniu w tle
+        }
+    }
+
+    if (refreshBtn) {
+        refreshBtn.addEventListener("click", refreshDiagnostics);
+    }
+
+    setInterval(refreshDiagnostics, 5000);
+});
+</script>
 {% endblock %}

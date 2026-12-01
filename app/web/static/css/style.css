@@ -1270,3 +1270,53 @@ h1, h2, h3 {
 .row-failed-tx {
     background-color: #fef2f2;
 }
+/* ============================================================================
+   ZWIJANE / ROZWIJANE DNI W NADCHODZĄCYCH WIZYTACH TERAPEUTY (14 DNI)
+   ============================================================================ */
+.week-day-summary {
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.week-day-summary::-webkit-details-marker {
+    display: none;
+}
+
+.week-day-block:not([open]) .week-day-header {
+    border-bottom: none;
+}
+
+.week-day-title-group,
+.week-day-meta-group {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.week-day-count-pill {
+    background-color: #ffffff;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+.week-day-count-pill.count-has-visits {
+    background-color: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
+}
+
+.week-day-toggle-hint::after {
+    content: "Rozwiń ▾";
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--primary);
+}
+
+.week-day-block[open] .week-day-toggle-hint::after {
+    content: "Zwiń ▴";
+}
