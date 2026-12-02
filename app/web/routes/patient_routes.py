@@ -7,7 +7,11 @@ from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
-from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
+from app.clinic_settings import (
+    CLINIC_SCHEDULE_TABLE,
+    PAYMENT_SIMULATION_TABLE,
+    SPECIALIZATIONS_TABLE,
+)
 from app.database import db
 from app.database.models import (
     Patient,
@@ -15,6 +19,7 @@ from app.database.models import (
     Schedule,
     Specialization,
     Therapist,
+    TherapistSpecialization,
 )
 from app.web import role_required
 from app.web.services.booking_service import (
@@ -31,6 +36,7 @@ from app.web.services.payment_service import (
     get_patient_wallet_transactions,
     process_reservation_payment,
 )
+from app.web.services.schedule_service import POLISH_WEEKDAYS
 from app.web.services.staff_service import get_active_specializations, get_therapist_by_id
 
 try:
@@ -132,8 +138,9 @@ def book_select():
         specializations_table=SPECIALIZATIONS_TABLE,
     )
 
+
 # ==============================================================================
-# 3. ZAPISY NA WIZYTĘ — KALENDARZ DOSTĘPNYCH GODZIN I UTWORZENIE BLOKADY
+# 3. ZAPISY NA WIZYTĘ — KALENDARZ DOSTĘPNYCH TERMINÓW
 # ==============================================================================
 @patient_bp.route("/book/<int:therapist_id>")
 @login_required
@@ -153,7 +160,8 @@ def book_calendar(therapist_id: int):
     specialization_id = request.args.get("specialization_id", type=int)
     if specialization_id is None:
         active_links = [
-            lnk for lnk in therapist.therapist_specializations
+            lnk
+            for lnk in therapist.therapist_specializations
             if lnk.is_active and lnk.specialization and lnk.specialization.is_active
         ]
         if active_links:
@@ -173,7 +181,7 @@ def book_calendar(therapist_id: int):
 
     calendar_data = build_patient_booking_calendar(
         therapist=therapist,
-        specialization_id=specialization.specialization_id,
+        specialization=specialization,
         year=year,
         month=month,
         selected_day_str=selected_day,
@@ -252,7 +260,6 @@ def payment_page(reservation_id: int):
         return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
 
     ensure_patient_wallet_ready(patient.patient_id)
-    # Odświeżenie wygasłych blokad przed wczytaniem szczegółów rezerwacji
     get_patient_dashboard_data(patient.patient_id)
 
     reservation = db.session.scalars(
@@ -263,11 +270,18 @@ def payment_page(reservation_id: int):
             Reservation.is_active.is_(True),
         )
         .options(
-            joinedload(Reservation.schedule).joinedload(Schedule.therapist).joinedload(Therapist.user),
-            joinedload(Reservation.specialization),
-            joinedload(Reservation.payment),
+            joinedload(Reservation.schedule)
+            .joinedload(Schedule.therapist)
+            .joinedload(Therapist.user),
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.therapist_specialization)
+            .joinedload(TherapistSpecialization.therapist)
+            .joinedload(Therapist.user),
+            joinedload(Reservation.payments),
         )
-    ).first()
+    ).unique().first()
 
     if reservation is None or reservation.status != "PENDING":
         flash("Rezerwacja wygasła lub została już opłacona.", "warning")
@@ -278,23 +292,48 @@ def payment_page(reservation_id: int):
     if reservation.hold_expires_at and reservation.hold_expires_at > now:
         remaining_seconds = int((reservation.hold_expires_at - now).total_seconds())
 
-    amount = Decimal(reservation.payment.amount) if reservation.payment else Decimal("0.00")
+    amount = Decimal(reservation.price_at_booking or Decimal("0.00"))
+    can_pay_online = Decimal(patient.balance) >= amount
+    initial_payment_id = reservation.payments[0].payment_id if reservation.payments else None
+
     therapist_name = ""
-    if reservation.schedule and reservation.schedule.therapist and reservation.schedule.therapist.user:
+    if (
+        reservation.therapist_specialization
+        and reservation.therapist_specialization.therapist
+        and reservation.therapist_specialization.therapist.user
+    ):
+        therapist_name = reservation.therapist_specialization.therapist.user.full_name
+    elif reservation.schedule and reservation.schedule.therapist and reservation.schedule.therapist.user:
         therapist_name = reservation.schedule.therapist.user.full_name
+
+    specialization_name = ""
+    if (
+        reservation.therapist_specialization
+        and reservation.therapist_specialization.specialization
+    ):
+        specialization_name = reservation.therapist_specialization.specialization.name
+
+    weekday_name = POLISH_WEEKDAYS[reservation.start_at.weekday()]
+    duration_minutes = int((reservation.end_at - reservation.start_at).total_seconds() // 60)
 
     booking = {
         "reservation_id": reservation.reservation_id,
+        "payment_id": initial_payment_id,
         "hold_expires_at_str": (
             reservation.hold_expires_at.strftime("%H:%M") if reservation.hold_expires_at else "--:--"
         ),
         "remaining_seconds": remaining_seconds,
-        "day_label": reservation.start_at.strftime("%d.%m.%Y"),
+        "day_label": f"{weekday_name}, {reservation.start_at.strftime('%d.%m.%Y')}",
+        "date_label": reservation.start_at.strftime("%d.%m.%Y"),
         "time_label": f"{reservation.start_at.strftime('%H:%M')} – {reservation.end_at.strftime('%H:%M')}",
-        "specialization_name": reservation.specialization.name if reservation.specialization else "",
+        "duration_minutes": duration_minutes,
+        "specialization_name": specialization_name,
         "therapist_name": therapist_name,
+        "price": f"{amount:.2f}",
+        "amount": f"{amount:.2f}",
         "price_formatted": f"{amount:.2f} PLN",
         "amount_formatted": f"{amount:.2f} PLN",
+        "can_pay_online": can_pay_online,
     }
 
     return render_template(
@@ -302,7 +341,8 @@ def payment_page(reservation_id: int):
         patient=patient,
         booking=booking,
         reservation=reservation,
-        payment=reservation.payment,
+        sim_config=PAYMENT_SIMULATION_TABLE,
+        can_pay_online=can_pay_online,
         amount_formatted=f"{amount:.2f} PLN",
         wallet_balance=f"{Decimal(patient.balance):.2f}",
         remaining_seconds=remaining_seconds,

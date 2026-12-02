@@ -9,6 +9,7 @@ from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
 from app.database import db
 from app.web import role_required
 from app.web.forms.admin_forms import ManageScheduleForm
+from app.web.services.holiday_service import get_day_off_entry
 from app.web.services.payment_service import (
     ensure_therapist_wallet_ready,
     get_therapist_wallet_transactions,
@@ -40,10 +41,9 @@ def _get_logged_in_therapist():
 def dashboard():
     """
     Główny panel terapeuty:
-    - 'visits': nadchodzące wizyty (7 dni) z opcją odwołania (pełny zwrot pacjentowi)
+    - 'visits': nadchodzące wizyty (14 dni) z opcją odwołania (pełny zwrot pacjentowi)
     - 'completed': zakończone wizyty + rozliczanie płatności na miejscu
     - 'schedule': interaktywny kalendarz grafiku i zarządzanie dniami
-    - 'wallet': wirtualne saldo terapeuty i historia transakcji
     """
     therapist = _get_logged_in_therapist()
     if therapist is None:
@@ -61,7 +61,7 @@ def dashboard():
 @role_required("therapist")
 def profile():
     """
-    Profil terapeuty (analogiczny do profilu pacjenta):
+    Profil terapeuty:
     - Imię i nazwisko (edytowalne samodzielnie przez terapeutę)
     - Login / e-mail konta, numer licencji PWZ, specjalizacje i saldo (tylko do odczytu)
     - Historia transakcji związanych z wizytami
@@ -123,7 +123,7 @@ def profile():
 @login_required
 @role_required("therapist")
 def manage_schedule():
-    """Ustawianie dostępnych godzin pracy terapeuty z blokadą minionych godzin dzisiejszego dnia."""
+    """Ustawianie dostępnych godzin pracy terapeuty z blokadą minionych godzin i świąt."""
     therapist = _get_logged_in_therapist()
     if therapist is None:
         return redirect(url_for("auth.login"))
@@ -147,8 +147,13 @@ def manage_schedule():
         if prefill_day:
             try:
                 parsed_prefill = date.fromisoformat(prefill_day)
-                if parsed_prefill > today or (
-                    parsed_prefill == today and today_constraints["can_schedule_today"]
+                is_day_off = (
+                    get_day_off_entry(parsed_prefill, therapist_id=therapist.therapist_id)
+                    is not None
+                )
+                if not is_day_off and (
+                    parsed_prefill > today
+                    or (parsed_prefill == today and today_constraints["can_schedule_today"])
                 ):
                     form.selected_dates.data = prefill_day
                     if parsed_prefill == today:

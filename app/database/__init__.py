@@ -15,6 +15,7 @@ EXPECTED_ERD_TABLES = [
     "schedule",
     "reservations",
     "payments",
+    "days_off",
 ]
 
 TABLES_WITH_SOFT_DELETE = {
@@ -31,10 +32,12 @@ TABLES_WITH_SOFT_DELETE = {
 
 
 def init_database() -> None:
-    """Importuje wszystkie modele ERD i tworzy brakujące tabele w bazie MySQL."""
+    """Importuje wszystkie modele ERD, tworzy tabele w MySQL i zasila kalendarz świąt."""
     from app.database import models  # noqa: F401
+    from app.web.services.holiday_service import sync_polish_holidays_to_db
 
     db.create_all()
+    sync_polish_holidays_to_db()
 
 
 def check_database_connection() -> dict[str, Any]:
@@ -120,3 +123,4 @@ def check_database_connection() -> dict[str, Any]:
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "error": str(exc.orig) if getattr(exc, "orig", None) else str(exc),
         }
+    

@@ -333,3 +333,26 @@ class WalletTransaction(db.Model):
     therapist = db.relationship("Therapist", back_populates="wallet_transactions")
     reservation = db.relationship("Reservation")
     payment = db.relationship("Payment")
+
+class DayOff(db.Model):
+    """
+    Tabela dni wolnych od pracy:
+    - day_type='HOLIDAY', therapist_id=None -> święta państwowe (z biblioteki holidays)
+    - day_type='VACATION', therapist_id=<id> -> przyszłe urlopy indywidualnych terapeutów
+    """
+    __tablename__ = "days_off"
+
+    day_off_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    therapist_id = db.Column(
+        db.Integer,
+        db.ForeignKey("therapists.therapist_id"),
+        nullable=True,
+        index=True,
+    )
+    off_date = db.Column(db.Date, nullable=False, index=True)
+    day_type = db.Column(db.String(20), nullable=False, default="HOLIDAY")
+    name = db.Column(db.String(150), nullable=False)
+    is_active = db.Column(db.Boolean, nullable=False, default=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
+
+    therapist = db.relationship("Therapist", backref=db.backref("days_off", lazy="dynamic"))

@@ -12,6 +12,7 @@ from app.clinic_settings import (
     get_specialization_config,
 )
 from app.database import db
+from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 from app.database.models import (
     Payment,
     Reservation,
@@ -210,7 +211,7 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
 def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, Any]]:
     """
     Zwraca listę aktywnych terapeutów dla wybranej specjalizacji wraz z najbliższym
-    wolnym terminem (uwzględniając zarówno wizyty CONFIRMED, jak i aktywne blokady PENDING).
+    wolnym terminem (wykluczając dni z tabeli days_off — święta i urlopy terapeutów).
     """
     release_expired_pending_reservations(commit=True)
 
@@ -246,6 +247,12 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
 
     for link in links:
         therapist = link.therapist
+        days_off_by_date = get_days_off_map(
+            today,
+            max_date,
+            therapist_id=therapist.therapist_id,
+        )
+
         schedules = db.session.scalars(
             db.select(Schedule)
             .where(
@@ -283,6 +290,10 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
             if day_obj < today or day_obj > max_date:
                 continue
 
+            # Pomijamy święta państwowe oraz urlopy danego terapeuty z tabeli days_off
+            if day_obj in days_off_by_date:
+                continue
+
             raw_slots = calculate_available_slots(
                 schedules_by_date[day_obj],
                 reservations_by_date.get(day_obj, []),
@@ -313,7 +324,6 @@ def get_therapists_for_specialization(specialization_id: int) -> list[dict[str, 
 
     return therapists_list
 
-
 def build_patient_booking_calendar(
     therapist: Therapist,
     specialization: Specialization,
@@ -321,8 +331,12 @@ def build_patient_booking_calendar(
     month: int,
     selected_day_str: str | None = None,
 ) -> dict[str, Any]:
-    """Buduje interaktywny kalendarz pacjenta, wykluczając terminy CONFIRMED oraz aktywne PENDING."""
+    """
+    Buduje interaktywny kalendarz pacjenta, uwzględniając dni wolne z tabeli days_off
+    (czerwone, nieklikalne) oraz w pełni zapełnione dni (granatowe, nieklikalne).
+    """
     release_expired_pending_reservations(commit=True)
+    db.session.expire_all()
 
     now = datetime.now()
     today = now.date()
@@ -337,6 +351,12 @@ def build_patient_booking_calendar(
     month_start = datetime(year, month, 1, 0, 0, 0)
     last_day_num = calendar.monthrange(year, month)[1]
     month_end = datetime(year, month, last_day_num, 23, 59, 59)
+
+    days_off_by_date = get_days_off_map(
+        month_start.date(),
+        month_end.date(),
+        therapist_id=therapist.therapist_id,
+    )
 
     schedules = db.session.scalars(
         db.select(Schedule)
@@ -380,6 +400,7 @@ def build_patient_booking_calendar(
                 continue
 
             day_iso = day_obj.isoformat()
+            day_off = days_off_by_date.get(day_obj)
             day_schedules = schedules_by_date.get(day_obj, [])
             day_reservations = reservations_by_date.get(day_obj, [])
 
@@ -388,18 +409,30 @@ def build_patient_booking_calendar(
                 status_label = "Minął"
                 is_clickable = False
                 free_slots = []
+            elif day_off is not None:
+                color_status = "red"
+                status_label = day_off.name
+                is_clickable = False
+                free_slots = []
             elif day_obj == today:
-                color_status = "today"
-                is_clickable = True
-                raw_slots = calculate_available_slots(
-                    day_schedules, day_reservations, duration_minutes
-                )
-                free_slots = _filter_future_slots_for_day(day_obj, raw_slots)
-                status_label = (
-                    f"Dzisiaj ({len(free_slots)} wolne)"
-                    if free_slots
-                    else "Dzisiaj (brak wolnych)"
-                )
+                if not day_schedules:
+                    color_status = "none"
+                    status_label = "Brak przyjęć"
+                    is_clickable = False
+                    free_slots = []
+                else:
+                    raw_slots = calculate_available_slots(
+                        day_schedules, day_reservations, duration_minutes
+                    )
+                    free_slots = _filter_future_slots_for_day(day_obj, raw_slots)
+                    if len(free_slots) == 0:
+                        color_status = "navy"
+                        status_label = "Brak wolnych miejsc"
+                        is_clickable = False
+                    else:
+                        color_status = "today"
+                        status_label = f"Dzisiaj ({len(free_slots)} wolne)"
+                        is_clickable = True
             else:
                 if not day_schedules:
                     color_status = "none"
@@ -407,21 +440,23 @@ def build_patient_booking_calendar(
                     is_clickable = False
                     free_slots = []
                 else:
-                    is_clickable = True
                     free_slots = calculate_available_slots(
                         day_schedules, day_reservations, duration_minutes
                     )
                     free_hours = (len(free_slots) * duration_minutes) / 60.0
 
                     if len(free_slots) == 0:
-                        color_status = "red"
+                        color_status = "navy"
                         status_label = "Brak wolnych miejsc"
+                        is_clickable = False
                     elif free_hours <= purple_max_hours:
                         color_status = "purple"
                         status_label = f"Ostatnie terminy ({len(free_slots)})"
+                        is_clickable = True
                     else:
                         color_status = "green"
                         status_label = f"Wolne terminy ({len(free_slots)})"
+                        is_clickable = True
 
             week_row.append(
                 {
@@ -440,7 +475,10 @@ def build_patient_booking_calendar(
     if selected_day_str:
         try:
             target_date = date.fromisoformat(selected_day_str)
-            if today <= target_date <= max_date:
+            target_day_off = get_day_off_entry(
+                target_date, therapist_id=therapist.therapist_id
+            )
+            if today <= target_date <= max_date and target_day_off is None:
                 t_start = datetime.combine(target_date, time.min)
                 t_end = datetime.combine(target_date, time.max)
 
@@ -471,25 +509,41 @@ def build_patient_booking_calendar(
                 )
                 future_t_slots = _filter_future_slots_for_day(target_date, raw_t_slots)
 
-                prev_day = target_date - timedelta(days=1)
-                next_day = target_date + timedelta(days=1)
-                weekday_name = POLISH_WEEKDAYS[target_date.weekday()]
+                if t_schedules and future_t_slots:
+                    prev_day = target_date - timedelta(days=1)
+                    next_day = target_date + timedelta(days=1)
+                    weekday_name = POLISH_WEEKDAYS[target_date.weekday()]
 
-                selected_day_panel = {
-                    "date": target_date,
-                    "iso": target_date.isoformat(),
-                    "full_label": f"{weekday_name}, {target_date.strftime('%d.%m.%Y')}",
-                    "has_schedule": bool(t_schedules),
-                    "free_slots": future_t_slots,
-                    "can_go_prev_day": prev_day >= today,
-                    "prev_day_iso": prev_day.isoformat(),
-                    "prev_day_year": prev_day.year,
-                    "prev_day_month": prev_day.month,
-                    "can_go_next_day": next_day <= max_date,
-                    "next_day_iso": next_day.isoformat(),
-                    "next_day_year": next_day.year,
-                    "next_day_month": next_day.month,
-                }
+                    can_prev = (
+                        prev_day >= today
+                        and get_day_off_entry(
+                            prev_day, therapist_id=therapist.therapist_id
+                        )
+                        is None
+                    )
+                    can_next = (
+                        next_day <= max_date
+                        and get_day_off_entry(
+                            next_day, therapist_id=therapist.therapist_id
+                        )
+                        is None
+                    )
+
+                    selected_day_panel = {
+                        "date": target_date,
+                        "iso": target_date.isoformat(),
+                        "full_label": f"{weekday_name}, {target_date.strftime('%d.%m.%Y')}",
+                        "has_schedule": bool(t_schedules),
+                        "free_slots": future_t_slots,
+                        "can_go_prev_day": can_prev,
+                        "prev_day_iso": prev_day.isoformat(),
+                        "prev_day_year": prev_day.year,
+                        "prev_day_month": prev_day.month,
+                        "can_go_next_day": can_next,
+                        "next_day_iso": next_day.isoformat(),
+                        "next_day_year": next_day.year,
+                        "next_day_month": next_day.month,
+                    }
         except ValueError:
             selected_day_panel = None
 
@@ -521,9 +575,9 @@ def create_pending_reservation_hold(
 ) -> tuple[bool, str, int | None]:
     """
     Tworzy 15-minutową blokadę terminu (status = 'PENDING') i przekierowuje do płatności:
+    - Blokuje zapis w dni obecne w tabeli days_off (święta państwowe i urlopy terapeuty).
     - Zakłada blokadę FOR UPDATE na rekordzie grafiku terapeuty (odporność na równoczesne żądania).
     - Automatycznie zwalnia wygasłe blokady PENDING.
-    - Jeśli ten sam pacjent ma już aktywną blokadę PENDING na ten termin, zwraca jej ID bez resetowania zegara.
     """
     try:
         work_date = date.fromisoformat(work_date_str.strip())
@@ -540,6 +594,14 @@ def create_pending_reservation_hold(
 
     if work_date > _get_patient_max_date():
         return False, "Wybrany termin wykracza poza maksymalny zakres rezerwacji.", None
+
+    day_off = get_day_off_entry(work_date, therapist_id=therapist_id)
+    if day_off is not None:
+        return (
+            False,
+            f"Wybrany dzień ({work_date.strftime('%d.%m.%Y')} — {day_off.name}) jest dniem wolnym od pracy.",
+            None,
+        )
 
     link = db.session.scalars(
         db.select(TherapistSpecialization)
@@ -568,7 +630,6 @@ def create_pending_reservation_hold(
     duration_minutes = spec_cfg["duration_minutes"]
     slot_end = slot_start + timedelta(minutes=duration_minutes)
 
-    # Atomowa blokada wiersza grafiku terapeuty w MySQL (chroni przed podwójnym zapisem)
     matching_schedule = db.session.scalars(
         db.select(Schedule)
         .where(
@@ -583,10 +644,8 @@ def create_pending_reservation_hold(
     if matching_schedule is None:
         return False, "Wybrana godzina nie mieści się w aktualnym grafiku pracy terapeuty.", None
 
-    # Zwalniamy ewentualne wygasłe blokady przed sprawdzeniem kolizji
     release_expired_pending_reservations(commit=False)
 
-    # Jeśli ten sam pacjent ma już aktywną blokadę PENDING na dokładnie ten sam termin, wznawiamy ją
     own_existing_hold = db.session.scalars(
         db.select(Reservation).where(
             Reservation.patient_id == patient_id,
@@ -608,7 +667,6 @@ def create_pending_reservation_hold(
             own_existing_hold.reservation_id,
         )
 
-    # Sprawdzamy, czy termin nie jest zajęty (CONFIRMED) lub zablokowany przez innego pacjenta (PENDING)
     overlapping_therapist_visit = db.session.scalars(
         db.select(Reservation)
         .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
@@ -628,7 +686,6 @@ def create_pending_reservation_hold(
             None,
         )
 
-    # Sprawdzamy, czy sam pacjent nie ma już innej aktywnej wizyty lub blokady w tym samym czasie
     overlapping_patient_visit = db.session.scalars(
         db.select(Reservation).where(
             Reservation.patient_id == patient_id,
@@ -669,7 +726,6 @@ def create_pending_reservation_hold(
         f"Termin został tymczasowo zarezerwowany do godz. {hold_expires_at.strftime('%H:%M')}. Wybierz metodę płatności.",
         new_reservation.reservation_id,
     )
-
 
 def cancel_own_pending_reservation(patient_id: int, reservation_id: int) -> tuple[bool, str]:
     """Pozwala pacjentowi dobrowolnie zwolnić własną nieopłaconą rezerwację PENDING."""

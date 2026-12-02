@@ -42,7 +42,7 @@
         <div class="profile-grid">
             {# Pole 1: Adres e-mail — stały i niemożliwy do edycji #}
             <div class="profile-field-box">
-                <span class="profile-field-label">Adres e-mail (stały — brak możliwości edycji)</span>
+                <span class="profile-field-label">Adres e-mail</span>
                 <div class="profile-field-readonly">{{ user.email }}</div>
             </div>
 
@@ -52,9 +52,9 @@
                 <div class="profile-field-balance">{{ wallet_balance }} PLN</div>
             </div>
 
-            {# Pole 3: Numer telefonu kontaktowego #}
+            {# Pole 3: Numer telefonu #}
             <div class="profile-field-box">
-                <label for="phoneInput" class="profile-field-label">Numer telefonu kontaktowego</label>
+                <label for="phoneInput" class="profile-field-label">Numer telefonu</label>
 
                 <div id="phoneViewText" class="profile-field-value">
                     {{ patient.phone_number if patient.phone_number else 'Nie podano' }}

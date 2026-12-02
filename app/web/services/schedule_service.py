@@ -14,12 +14,12 @@ from app.clinic_settings import (
 from app.database import db
 from app.database.models import (
     Patient,
-    Payment,
     Reservation,
     Schedule,
     Therapist,
     TherapistSpecialization,
 )
+from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 
 POLISH_MONTHS = [
     "",
@@ -180,8 +180,14 @@ def save_therapist_schedule_for_days(
 
     saved_count = 0
     skipped_dates: list[str] = []
+    holiday_dates: list[str] = []
 
     for work_date in sorted(set(selected_dates)):
+        day_off = get_day_off_entry(work_date, therapist_id=therapist_id)
+        if day_off is not None:
+            holiday_dates.append(f"{work_date.strftime('%d.%m.%Y')} ({day_off.name})")
+            continue
+
         day_start = datetime.combine(work_date, time.min)
         day_end = datetime.combine(work_date, time.max)
 
@@ -222,6 +228,12 @@ def save_therapist_schedule_for_days(
 
     db.session.commit()
 
+    if saved_count == 0 and holiday_dates and not skipped_dates:
+        return (
+            False,
+            f"Nie można ustawić grafiku w dni ustawowo wolne od pracy: {', '.join(holiday_dates)}.",
+        )
+
     if saved_count == 0 and skipped_dates:
         return (
             False,
@@ -229,6 +241,8 @@ def save_therapist_schedule_for_days(
         )
 
     msg = f"Zapisano godziny pracy ({start_hour:02d}:00–{end_hour:02d}:00) dla {saved_count} dni."
+    if holiday_dates:
+        msg += f" Pominięto święta / dni wolne: {', '.join(holiday_dates)}."
     if skipped_dates:
         msg += f" Pominięto dni z aktywnymi wizytami: {', '.join(skipped_dates)}."
     return True, msg
@@ -294,6 +308,7 @@ def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]
                 total_refunded += refund_amount
 
     db.session.commit()
+    db.session.expire_all()
 
     if cancelled_visits > 0 and refunded_count > 0:
         return (
@@ -309,10 +324,36 @@ def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]
     return True, f"Odwołano dzień pracy ({date_label})."
 
 
+def _get_therapist_min_slot_duration(therapist_id: int) -> int:
+    """Zwraca najkrótszy czas trwania konsultacji spośród aktywnych specjalizacji terapeuty."""
+    spec_links = db.session.scalars(
+        db.select(TherapistSpecialization)
+        .where(
+            TherapistSpecialization.therapist_id == therapist_id,
+            TherapistSpecialization.is_active.is_(True),
+        )
+        .options(joinedload(TherapistSpecialization.specialization))
+    ).all()
+
+    active_specs = [
+        link.specialization
+        for link in spec_links
+        if link.specialization and link.specialization.is_active
+    ]
+    if active_specs:
+        return min(
+            get_specialization_config(spec.name)["duration_minutes"]
+            for spec in active_specs
+        )
+    return CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
+
+
 def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[bool, str]:
     """
     Odwołuje pojedynczą wizytę przypisaną do terapeuty, zwalnia jej termin
     i automatycznie zwraca środki na saldo pacjenta, jeśli wizyta była opłacona.
+    Po zwolnieniu terminu weryfikuje dostępność dnia, aby w pełni zapełniony
+    (granatowy) dzień ponownie stał się dostępny i klikalny w grafiku.
     """
     from app.web.services.payment_service import refund_reservation_if_paid
 
@@ -339,7 +380,8 @@ def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[b
     if reservation is None or reservation.status == "CANCELLED":
         return False, "Nie znaleziono aktywnej wizyty do odwołania."
 
-    visit_date_str = reservation.start_at.strftime("%d.%m.%Y")
+    visit_date = reservation.start_at.date()
+    visit_date_str = visit_date.strftime("%d.%m.%Y")
     visit_time_str = f"{reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')}"
 
     was_refunded, refund_amount = refund_reservation_if_paid(
@@ -348,16 +390,51 @@ def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[b
     )
 
     db.session.commit()
+    db.session.expire_all()
+
+    # Weryfikacja, czy po odwołaniu wizyty dzień w grafiku ma teraz wolne miejsca
+    now = datetime.now()
+    day_start = datetime.combine(visit_date, time.min)
+    day_end = datetime.combine(visit_date, time.max)
+    remaining_schedules = db.session.scalars(
+        db.select(Schedule).where(
+            Schedule.therapist_id == therapist_id,
+            Schedule.is_active.is_(True),
+            Schedule.start_at >= day_start,
+            Schedule.start_at <= day_end,
+        )
+    ).all()
+    remaining_reservations = db.session.scalars(
+        db.select(Reservation)
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist_id,
+            _blocking_reservation_sql_filter(now),
+            Reservation.start_at >= day_start,
+            Reservation.start_at <= day_end,
+        )
+    ).all()
+    min_duration = _get_therapist_min_slot_duration(therapist_id)
+    freed_slots = calculate_available_slots(
+        list(remaining_schedules),
+        list(remaining_reservations),
+        min_duration,
+    )
+    reopened_note = (
+        " Termin w grafiku został zwolniony i dzień jest ponownie aktywny."
+        if freed_slots
+        else ""
+    )
 
     if was_refunded:
         return (
             True,
             f"Odwołano wizytę z dnia {visit_date_str} ({visit_time_str}) "
-            f"i automatycznie zwrócono pacjentowi {refund_amount:.2f} PLN na saldo.",
+            f"i automatycznie zwrócono pacjentowi {refund_amount:.2f} PLN na saldo.{reopened_note}",
         )
     return (
         True,
-        f"Odwołano wizytę z dnia {visit_date_str} ({visit_time_str}).",
+        f"Odwołano wizytę z dnia {visit_date_str} ({visit_time_str}).{reopened_note}",
     )
 
 
@@ -417,347 +494,6 @@ def calculate_available_slots(
     return available_slots
 
 
-def get_upcoming_week_grouped(therapist_id: int) -> list[dict[str, Any]]:
-    release_expired_pending_reservations(commit=True)
-
-    now = datetime.now()
-    today = now.date()
-    days_ahead = CLINIC_SCHEDULE_TABLE["upcoming_visits_days"]
-    end_date = today + timedelta(days=days_ahead - 1)
-
-    window_start = datetime.combine(today, time.min)
-    window_end = datetime.combine(end_date, time.max)
-
-    stmt = (
-        db.select(Reservation)
-        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
-        .where(
-            Schedule.therapist_id == therapist_id,
-            _blocking_reservation_sql_filter(now),
-            Reservation.start_at >= window_start,
-            Reservation.start_at <= window_end,
-        )
-        .options(
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.patient).joinedload(Patient.user),
-        )
-        .order_by(Reservation.start_at.asc())
-    )
-    reservations = list(db.session.scalars(stmt).unique().all())
-
-    visits_by_date: dict[date, list[Reservation]] = {}
-    for res in reservations:
-        visits_by_date.setdefault(res.start_at.date(), []).append(res)
-
-    grouped_days: list[dict[str, Any]] = []
-    for offset in range(days_ahead):
-        day_obj = today + timedelta(days=offset)
-        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
-        header_label = f"{weekday_name} dnia {day_obj.strftime('%d.%m')}"
-
-        grouped_days.append(
-            {
-                "date": day_obj,
-                "iso": day_obj.isoformat(),
-                "header_label": header_label,
-                "is_today": offset == 0,
-                "visits": visits_by_date.get(day_obj, []),
-            }
-        )
-
-    return grouped_days
-
-def get_today_schedule_constraints() -> dict[str, Any]:
-
-    now = datetime.now()
-    min_h = CLINIC_SCHEDULE_TABLE["work_day_start_hour"]
-    max_h = CLINIC_SCHEDULE_TABLE["work_day_end_hour"]
-
-    # Najbliższa pełna godzina w przyszłości (np. 14:00 -> 15, 14:35 -> 15)
-    earliest_today_start = max(min_h, now.hour + 1)
-    can_schedule_today = earliest_today_start < max_h
-
-    return {
-        "today_iso": now.date().isoformat(),
-        "current_time_str": now.strftime("%H:%M"),
-        "earliest_today_start_hour": earliest_today_start,
-        "can_schedule_today": can_schedule_today,
-    }
-
-def build_therapist_month_calendar(
-    therapist: Therapist,
-    year: int,
-    month: int,
-    selected_day_str: str | None = None,
-) -> dict[str, Any]:
-    release_expired_pending_reservations(commit=True)
-
-    now = datetime.now()
-    today = now.date()
-    year, month, can_go_prev, can_go_next = clamp_calendar_month(year, month)
-
-    month_start = datetime(year, month, 1, 0, 0, 0)
-    last_day_num = calendar.monthrange(year, month)[1]
-    month_end = datetime(year, month, last_day_num, 23, 59, 59)
-
-    schedules = db.session.scalars(
-        db.select(Schedule)
-        .where(
-            Schedule.therapist_id == therapist.therapist_id,
-            Schedule.is_active.is_(True),
-            Schedule.start_at >= month_start,
-            Schedule.start_at <= month_end,
-        )
-        .order_by(Schedule.start_at.asc())
-    ).all()
-
-    reservations = db.session.scalars(
-        db.select(Reservation)
-        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
-        .where(
-            Schedule.therapist_id == therapist.therapist_id,
-            _blocking_reservation_sql_filter(now),
-            Reservation.start_at >= month_start,
-            Reservation.start_at <= month_end,
-        )
-        .options(
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.patient).joinedload(Patient.user),
-        )
-        .order_by(Reservation.start_at.asc())
-    ).unique().all()
-
-    schedules_by_date: dict[date, list[Schedule]] = {}
-    for s in schedules:
-        schedules_by_date.setdefault(s.start_at.date(), []).append(s)
-
-    reservations_by_date: dict[date, list[Reservation]] = {}
-    for r in reservations:
-        reservations_by_date.setdefault(r.start_at.date(), []).append(r)
-
-    active_specs = [
-        link.specialization
-        for link in therapist.therapist_specializations
-        if link.is_active and link.specialization and link.specialization.is_active
-    ]
-    if active_specs:
-        min_duration = min(
-            get_specialization_config(spec.name)["duration_minutes"]
-            for spec in active_specs
-        )
-    else:
-        min_duration = CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
-
-    cal = calendar.Calendar(firstweekday=0)
-    weeks_data: list[list[dict[str, Any] | None]] = []
-    days_lookup: dict[str, dict[str, Any]] = {}
-
-    for week in cal.monthdatescalendar(year, month):
-        week_row: list[dict[str, Any] | None] = []
-        for day_obj in week:
-            if day_obj.month != month:
-                week_row.append(None)
-                continue
-
-            day_iso = day_obj.isoformat()
-            day_schedules = schedules_by_date.get(day_obj, [])
-            day_reservations = reservations_by_date.get(day_obj, [])
-            visits_count = len(day_reservations)
-
-            if not day_schedules:
-                color_status = "none"
-                status_label = "Dzień wolny"
-            else:
-                min_slots = calculate_available_slots(
-                    day_schedules, day_reservations, min_duration
-                )
-                if len(min_slots) == 0:
-                    color_status = "red"
-                    status_label = "W pełni zabookowany"
-                elif visits_count == CALENDAR_STATUS_TABLE["green_max_visits"]:
-                    color_status = "green"
-                    status_label = "Brak wizyt"
-                elif visits_count <= CALENDAR_STATUS_TABLE["blue_max_visits"]:
-                    color_status = "blue"
-                    status_label = f"{visits_count} wizyt(y)"
-                else:
-                    color_status = "blue"
-                    status_label = f"{visits_count} wizyt"
-
-            slots_by_specialization = []
-            if day_schedules:
-                if active_specs:
-                    for spec in active_specs:
-                        cfg = get_specialization_config(spec.name)
-                        slots = calculate_available_slots(
-                            day_schedules, day_reservations, cfg["duration_minutes"]
-                        )
-                        slots_by_specialization.append(
-                            {
-                                "specialization_name": spec.name,
-                                "duration_minutes": cfg["duration_minutes"],
-                                "slots": slots,
-                            }
-                        )
-                else:
-                    default_dur = CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
-                    slots_by_specialization.append(
-                        {
-                            "specialization_name": "Standardowa konsultacja",
-                            "duration_minutes": default_dur,
-                            "slots": calculate_available_slots(
-                                day_schedules, day_reservations, default_dur
-                            ),
-                        }
-                    )
-
-            shifts_labels = [
-                f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
-                for s in day_schedules
-            ]
-
-            day_info = {
-                "date": day_obj,
-                "iso": day_iso,
-                "day_number": day_obj.day,
-                "weekday_index": day_obj.weekday(),
-                "is_past": day_obj < today,
-                "display_label": f"{POLISH_WEEKDAYS[day_obj.weekday()]} dnia {day_obj.strftime('%d.%m')}",
-                "color_status": color_status,
-                "status_label": status_label,
-                "visits_count": visits_count,
-                "reservations": day_reservations,
-                "shifts": shifts_labels,
-                "has_schedule": bool(day_schedules),
-                "slots_by_specialization": slots_by_specialization,
-            }
-            days_lookup[day_iso] = day_info
-            week_row.append(day_info)
-
-        weeks_data.append(week_row)
-
-    prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
-    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
-
-    selected_day_info = days_lookup.get(selected_day_str) if selected_day_str else None
-
-    return {
-        "year": year,
-        "month": month,
-        "month_name": POLISH_MONTHS[month],
-        "can_go_prev": can_go_prev,
-        "can_go_next": can_go_next,
-        "prev_year": prev_year,
-        "prev_month": prev_month,
-        "next_year": next_year,
-        "next_month": next_month,
-        "weeks": weeks_data,
-        "selected_day": selected_day_info,
-    }
-def get_therapist_completed_visits(therapist_id: int, limit: int = 40) -> list[dict[str, Any]]:
-    """
-    Pobiera zakończone wizyty terapeuty (end_at < now, status == 'CONFIRMED')
-    wraz z informacją o statusie płatności (opłacona online vs do rozliczenia na miejscu).
-    """
-    now = datetime.now()
-    stmt = (
-        db.select(Reservation)
-        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
-        .where(
-            Schedule.therapist_id == therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status == "CONFIRMED",
-            Reservation.end_at < now,
-        )
-        .options(
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.patient).joinedload(Patient.user),
-            joinedload(Reservation.payments),
-        )
-        .order_by(Reservation.start_at.desc())
-        .limit(limit)
-    )
-    rows = list(db.session.scalars(stmt).unique().all())
-
-    result: list[dict[str, Any]] = []
-    for res in rows:
-        day_obj = res.start_at.date()
-        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
-        paid_online = any(p.status == "PAID" for p in res.payments)
-        paid_on_site = any(p.status == "PAID_ON_SITE" for p in res.payments)
-        pending_on_site = any(p.status == "PAY_ON_SITE" for p in res.payments)
-
-        if paid_online:
-            payment_status_label = "Opłacona online"
-            payment_badge = "success"
-        elif paid_on_site:
-            payment_status_label = "Opłacona na miejscu"
-            payment_badge = "success"
-        elif pending_on_site:
-            payment_status_label = "Oczekuje na rozliczenie w recepcji"
-            payment_badge = "warning"
-        else:
-            payment_status_label = "Rozliczona"
-            payment_badge = "info"
-
-        result.append(
-            {
-                "reservation_id": res.reservation_id,
-                "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
-                "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
-                "specialization_name": res.therapist_specialization.specialization.name,
-                "patient_name": res.patient.user.full_name if res.patient and res.patient.user else f"Pacjent #{res.patient_id}",
-                "price_formatted": f"{Decimal(res.price_at_booking):.2f} PLN",
-                "payment_status_label": payment_status_label,
-                "payment_badge": payment_badge,
-                "can_settle_on_site": pending_on_site,
-            }
-        )
-    return result
-def build_therapist_dashboard_context(therapist, is_admin_preview: bool = False) -> dict:
-    """Buduje kompletny słownik danych dla wspólnego widoku therapist/dashboard.html."""
-    from decimal import Decimal
-    from flask import request
-    from app.web.services.payment_service import (
-        ensure_therapist_wallet_ready,
-        get_therapist_wallet_transactions,
-    )
-
-    ensure_therapist_wallet_ready(therapist.therapist_id)
-
-    active_tab = request.args.get("tab", "visits")
-    if active_tab not in {"visits", "completed", "schedule", "wallet"}:
-        active_tab = "visits"
-
-    today = date.today()
-    year = request.args.get("year", default=today.year, type=int)
-    month = request.args.get("month", default=today.month, type=int)
-    if not (1 <= month <= 12):
-        month = today.month
-    selected_day = request.args.get("day", default=None, type=str)
-
-    return {
-        "therapist": therapist,
-        "active_tab": active_tab,
-        "upcoming_week": get_upcoming_week_grouped(therapist.therapist_id),
-        "completed_visits": get_therapist_completed_visits(therapist.therapist_id),
-        "calendar_data": build_therapist_month_calendar(
-            therapist=therapist,
-            year=year,
-            month=month,
-            selected_day_str=selected_day,
-        ),
-        "schedule_rules": CLINIC_SCHEDULE_TABLE,
-        "wallet_balance": f"{Decimal(therapist.balance):.2f}",
-        "wallet_transactions": get_therapist_wallet_transactions(therapist.therapist_id),
-        "is_admin_preview": is_admin_preview,
-    }
 def _format_visits_count_label(count: int) -> str:
     if count == 0:
         return "Brak wizyt"
@@ -850,6 +586,7 @@ def build_therapist_month_calendar(
     selected_day_str: str | None = None,
 ) -> dict[str, Any]:
     release_expired_pending_reservations(commit=True)
+    db.session.expire_all()
 
     now = datetime.now()
     today = now.date()
@@ -858,6 +595,12 @@ def build_therapist_month_calendar(
     month_start = datetime(year, month, 1, 0, 0, 0)
     last_day_num = calendar.monthrange(year, month)[1]
     month_end = datetime(year, month, last_day_num, 23, 59, 59)
+
+    days_off_by_date = get_days_off_map(
+        month_start.date(),
+        month_end.date(),
+        therapist_id=therapist.therapist_id,
+    )
 
     schedules = db.session.scalars(
         db.select(Schedule)
@@ -922,29 +665,48 @@ def build_therapist_month_calendar(
                 continue
 
             day_iso = day_obj.isoformat()
+            day_off = days_off_by_date.get(day_obj)
             day_schedules = schedules_by_date.get(day_obj, [])
             day_reservations = reservations_by_date.get(day_obj, [])
             visits_count = len(day_reservations)
 
-            if not day_schedules:
+            if day_off is not None:
+                color_status = "red"
+                status_label = day_off.name
+                is_holiday = True
+                is_full = False
+                is_clickable = False
+            elif not day_schedules:
                 color_status = "none"
                 status_label = "Brak dyżuru"
+                is_holiday = False
+                is_full = False
+                is_clickable = True
             else:
                 min_slots = calculate_available_slots(
                     day_schedules, day_reservations, min_duration
                 )
                 if len(min_slots) == 0:
-                    color_status = "red"
+                    color_status = "navy"
                     status_label = "Brak wolnych miejsc"
+                    is_holiday = False
+                    is_full = True
+                    is_clickable = False
                 elif visits_count == CALENDAR_STATUS_TABLE["green_max_visits"]:
                     color_status = "green"
                     status_label = "Dzień wolny"
+                    is_holiday = False
+                    is_full = False
+                    is_clickable = True
                 else:
                     color_status = "blue"
                     status_label = _format_visits_count_label(visits_count)
+                    is_holiday = False
+                    is_full = False
+                    is_clickable = True
 
             slots_by_specialization = []
-            if day_schedules:
+            if day_schedules and not is_holiday:
                 if active_specs:
                     for spec in active_specs:
                         cfg = get_specialization_config(spec.name)
@@ -970,10 +732,14 @@ def build_therapist_month_calendar(
                         }
                     )
 
-            shifts_labels = [
-                f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
-                for s in day_schedules
-            ]
+            shifts_labels = (
+                []
+                if is_holiday
+                else [
+                    f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
+                    for s in day_schedules
+                ]
+            )
 
             prev_d = day_obj - timedelta(days=1)
             next_d = day_obj + timedelta(days=1)
@@ -984,14 +750,18 @@ def build_therapist_month_calendar(
                 "day_number": day_obj.day,
                 "weekday_index": day_obj.weekday(),
                 "is_past": day_obj < today,
+                "is_holiday": is_holiday,
+                "holiday_name": day_off.name if day_off else None,
+                "is_full": is_full,
+                "is_clickable": is_clickable,
                 "display_label": f"{POLISH_WEEKDAYS[day_obj.weekday()]} — {day_obj.day} {POLISH_MONTHS_GENITIVE[day_obj.month]}",
                 "color_status": color_status,
                 "status_label": status_label,
                 "visits_count": visits_count,
                 "reservations": day_reservations,
                 "shifts": shifts_labels,
-                "has_schedule": bool(day_schedules),
-                "can_cancel_day": bool(day_schedules) and day_obj >= today,
+                "has_schedule": bool(day_schedules) and not is_holiday,
+                "can_cancel_day": bool(day_schedules) and not is_holiday and day_obj >= today,
                 "slots_by_specialization": slots_by_specialization,
                 "prev_iso": prev_d.isoformat(),
                 "prev_year": prev_d.year,
@@ -1005,10 +775,41 @@ def build_therapist_month_calendar(
 
         weeks_data.append(week_row)
 
+    for day_info in days_lookup.values():
+        prev_info = days_lookup.get(day_info["prev_iso"])
+        next_info = days_lookup.get(day_info["next_iso"])
+        day_info["can_go_prev_day"] = (
+            prev_info["is_clickable"]
+            if prev_info is not None
+            else (
+                get_day_off_entry(
+                    day_info["date"] - timedelta(days=1),
+                    therapist_id=therapist.therapist_id,
+                )
+                is None
+            )
+        )
+        day_info["can_go_next_day"] = (
+            next_info["is_clickable"]
+            if next_info is not None
+            else (
+                get_day_off_entry(
+                    day_info["date"] + timedelta(days=1),
+                    therapist_id=therapist.therapist_id,
+                )
+                is None
+            )
+        )
+
     prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
     next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
 
-    selected_day_info = days_lookup.get(selected_day_str) if selected_day_str else None
+    candidate_selected = days_lookup.get(selected_day_str) if selected_day_str else None
+    selected_day_info = (
+        candidate_selected
+        if (candidate_selected is not None and candidate_selected["is_clickable"])
+        else None
+    )
 
     return {
         "year": year,
@@ -1023,6 +824,70 @@ def build_therapist_month_calendar(
         "weeks": weeks_data,
         "selected_day": selected_day_info,
     }
+
+
+def get_therapist_completed_visits(therapist_id: int, limit: int = 40) -> list[dict[str, Any]]:
+    """
+    Pobiera zakończone wizyty terapeuty (end_at < now, status == 'CONFIRMED')
+    wraz z informacją o statusie płatności (opłacona online vs do rozliczenia na miejscu).
+    """
+    now = datetime.now()
+    stmt = (
+        db.select(Reservation)
+        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+        .where(
+            Schedule.therapist_id == therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+            Reservation.end_at < now,
+        )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.patient).joinedload(Patient.user),
+            joinedload(Reservation.payments),
+        )
+        .order_by(Reservation.start_at.desc())
+        .limit(limit)
+    )
+    rows = list(db.session.scalars(stmt).unique().all())
+
+    result: list[dict[str, Any]] = []
+    for res in rows:
+        day_obj = res.start_at.date()
+        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
+        paid_online = any(p.status == "PAID" for p in res.payments)
+        paid_on_site = any(p.status == "PAID_ON_SITE" for p in res.payments)
+        pending_on_site = any(p.status == "PAY_ON_SITE" for p in res.payments)
+
+        if paid_online:
+            payment_status_label = "Opłacona online"
+            payment_badge = "success"
+        elif paid_on_site:
+            payment_status_label = "Opłacona na miejscu"
+            payment_badge = "success"
+        elif pending_on_site:
+            payment_status_label = "Oczekuje na rozliczenie w recepcji"
+            payment_badge = "warning"
+        else:
+            payment_status_label = "Rozliczona"
+            payment_badge = "info"
+
+        result.append(
+            {
+                "reservation_id": res.reservation_id,
+                "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                "specialization_name": res.therapist_specialization.specialization.name,
+                "patient_name": res.patient.user.full_name if res.patient and res.patient.user else f"Pacjent #{res.patient_id}",
+                "price_formatted": f"{Decimal(res.price_at_booking):.2f} PLN",
+                "payment_status_label": payment_status_label,
+                "payment_badge": payment_badge,
+                "can_settle_on_site": pending_on_site,
+            }
+        )
+    return result
 
 
 def build_therapist_dashboard_context(therapist, is_admin_preview: bool = False) -> dict:

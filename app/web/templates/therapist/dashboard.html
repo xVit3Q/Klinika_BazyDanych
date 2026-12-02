@@ -57,7 +57,7 @@
 {% endif %}
 
 {# ============================================================================
-   NAGŁÓWEK PANELU TERAPEUTY I PASEK ZAKŁADEK (BEZ POWIELONEGO SALDA)
+   NAGŁÓWEK PANELU TERAPEUTY I PASEK ZAKŁADEK
    ============================================================================ #}
 <section class="card">
     <div class="section-header">
@@ -90,10 +90,7 @@
 </section>
 
 {# ============================================================================
-   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — ZWIJANE / ROZWIJANE DNI)
-   ============================================================================ #}
-{# ============================================================================
-   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — ZWIJANE / ROZWIJANE DNI Z WIZYTAMI)
+   ZAKŁADKA 1: NADCHODZĄCE WIZYTY (2 TYGODNIE — TYLKO DNI Z WIZYTAMI)
    ============================================================================ #}
 {% if active_tab == 'visits' %}
 <section class="card">
@@ -284,7 +281,7 @@
             {% for cell in week %}
                 {% if cell is none %}
                     <div class="calendar-cell calendar-empty"></div>
-                {% else %}
+                {% elif cell.is_clickable %}
                     {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == cell.iso %}
                     <a href="{{ panel_url(tab='schedule', year=calendar_data.year, month=calendar_data.month, day=cell.iso) }}"
                        class="calendar-cell cal-status-{{ cell.color_status }} {% if is_selected %}cal-selected{% endif %}">
@@ -296,6 +293,18 @@
                             {% endif %}
                         </div>
                     </a>
+                {% else %}
+                    {# Dzień świąteczny (czerwony) lub w pełni zapełniony (granatowy) — nieklikalny #}
+                    <div class="calendar-cell cal-status-{{ cell.color_status }} cal-disabled"
+                         title="{{ cell.status_label }}">
+                        <span class="cal-day-num">{{ cell.day_number }}</span>
+                        <div>
+                            <div class="cal-day-label">{{ cell.status_label }}</div>
+                            {% if cell.shifts %}
+                                <div class="cal-day-shifts">{{ cell.shifts | join(', ') }}</div>
+                            {% endif %}
+                        </div>
+                    </div>
                 {% endif %}
             {% endfor %}
         {% endfor %}
@@ -304,7 +313,8 @@
     <div class="calendar-legend-bottom">
         <div class="legend-item"><span class="legend-dot dot-green"></span> Dzień wolny w grafiku</div>
         <div class="legend-item"><span class="legend-dot dot-blue"></span> Częściowo zajęty</div>
-        <div class="legend-item"><span class="legend-dot dot-red"></span> Brak wolnych miejsc</div>
+        <div class="legend-item"><span class="legend-dot dot-navy"></span> Brak wolnych miejsc</div>
+        <div class="legend-item"><span class="legend-dot dot-red"></span> Święto / dzień wolny od pracy</div>
         <div class="legend-item"><span class="legend-dot dot-none"></span> Brak dyżuru</div>
         <div class="legend-item"><span class="legend-dot dot-selected"></span> Wybrany dzień</div>
     </div>
@@ -313,15 +323,25 @@
         {% set day_info = calendar_data.selected_day %}
         <div class="day-detail-panel">
             <div class="day-stepper-bar">
-                <a href="{{ panel_url(tab='schedule', year=day_info.prev_year, month=day_info.prev_month, day=day_info.prev_iso) }}"
-                   class="btn-secondary btn-sm">
-                    &larr; Poprzedni dzień
-                </a>
+                {% if day_info.can_go_prev_day %}
+                    <a href="{{ panel_url(tab='schedule', year=day_info.prev_year, month=day_info.prev_month, day=day_info.prev_iso) }}"
+                       class="btn-secondary btn-sm">
+                        &larr; Poprzedni dzień
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">&larr; Poprzedni dzień</span>
+                {% endif %}
+
                 <div class="day-stepper-title">{{ day_info.display_label }}</div>
-                <a href="{{ panel_url(tab='schedule', year=day_info.next_year, month=day_info.next_month, day=day_info.next_iso) }}"
-                   class="btn-secondary btn-sm">
-                    Następny dzień &rarr;
-                </a>
+
+                {% if day_info.can_go_next_day %}
+                    <a href="{{ panel_url(tab='schedule', year=day_info.next_year, month=day_info.next_month, day=day_info.next_iso) }}"
+                       class="btn-secondary btn-sm">
+                        Następny dzień &rarr;
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">Następny dzień &rarr;</span>
+                {% endif %}
             </div>
 
             <div class="section-header" style="margin-top: 1rem;">
@@ -335,7 +355,7 @@
                 </div>
 
                 <div class="action-buttons">
-                    {% if not day_info.is_past %}
+                    {% if not day_info.is_past and not day_info.is_holiday %}
                         <a href="{{ manage_schedule_url(year=calendar_data.year, month=calendar_data.month, day=day_info.iso) }}"
                            class="btn-secondary btn-sm">
                             Dodaj / edytuj godziny

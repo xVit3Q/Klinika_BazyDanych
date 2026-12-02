@@ -1320,3 +1320,125 @@ h1, h2, h3 {
 .week-day-block[open] .week-day-toggle-hint::after {
     content: "Zwiń ▴";
 }
+/* ============================================================================
+   ZWIJANE / ROZWIJANE DNI W NADCHODZĄCYCH WIZYTACH TERAPEUTY (14 DNI)
+   ============================================================================ */
+.week-day-summary {
+    cursor: pointer;
+    list-style: none;
+    user-select: none;
+}
+
+.week-day-summary::-webkit-details-marker {
+    display: none;
+}
+
+.week-day-block:not([open]) .week-day-header {
+    border-bottom: none;
+}
+
+.week-day-title-group,
+.week-day-meta-group {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}
+
+.week-day-count-pill {
+    background-color: #ffffff;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 0.8rem;
+    padding: 0.15rem 0.6rem;
+    border-radius: 999px;
+    font-weight: 600;
+}
+
+.week-day-count-pill.count-has-visits {
+    background-color: var(--primary);
+    border-color: var(--primary);
+    color: #ffffff;
+}
+
+.week-day-toggle-hint::after {
+    content: "Rozwiń ▾";
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: var(--primary);
+}
+
+.week-day-block[open] .week-day-toggle-hint::after {
+    content: "Zwiń ▴";
+}
+
+/* ============================================================================
+   KOLORY STATUSÓW KALENDARZA: GRANATOWY (PEŁNY DZIEŃ) ORAZ CZERWONY (ŚWIĘTA)
+   ============================================================================ */
+.cal-status-navy {
+    background-color: #1e3a8a;
+    border-color: #172554;
+    color: #ffffff;
+}
+
+.cal-status-navy .cal-day-num,
+.cal-status-navy .cal-day-label,
+.cal-status-navy .cal-day-shifts {
+    color: #ffffff;
+}
+
+.dot-navy {
+    background-color: #1e3a8a;
+    border-color: #172554;
+}
+
+.cal-status-red {
+    background-color: #fee2e2;
+    border-color: #fca5a5;
+    color: #991b1b;
+}
+
+.cal-status-red .cal-day-num,
+.cal-status-red .cal-day-label {
+    color: #991b1b;
+}
+
+.dot-red {
+    background-color: #fee2e2;
+    border-color: #fca5a5;
+}
+
+.calendar-cell.cal-disabled {
+    cursor: not-allowed;
+    pointer-events: none;
+    transform: none !important;
+    box-shadow: none !important;
+}
+/* ============================================================================
+   KOLORY STATUSÓW KALENDARZA PACJENTA: GRANATOWY (PEŁNY) I CZERWONY (ŚWIĘTA)
+   ============================================================================ */
+.pat-cal-navy {
+    background-color: #1e3a8a;
+    border-color: #172554;
+    color: #ffffff;
+}
+
+.pat-cal-navy .cal-day-num,
+.pat-cal-navy .cal-day-label {
+    color: #ffffff;
+}
+
+.pat-cal-red {
+    background-color: #fee2e2;
+    border-color: #fca5a5;
+    color: #991b1b;
+}
+
+.pat-cal-red .cal-day-num,
+.pat-cal-red .cal-day-label {
+    color: #991b1b;
+}
+
+.pat-cal-disabled {
+    cursor: not-allowed;
+    pointer-events: none;
+}
