@@ -40,7 +40,7 @@ class AddTherapistStep2Form(FlaskForm):
     first_name = HiddenField(validators=[DataRequired()])
     last_name = HiddenField(validators=[DataRequired()])
     login_identifier = StringField(
-        "Login do konta pracownika (np. jan.kowalski lub e-mail)",
+        "Login do konta pracownika",
         validators=[DataRequired(message="Podaj login pracownika."), Length(min=3, max=255)],
     )
     password = PasswordField(
@@ -48,7 +48,7 @@ class AddTherapistStep2Form(FlaskForm):
         validators=[DataRequired(message="Podaj hasło."), Length(min=4, max=128)],
     )
     license_number = StringField(
-        "Numer PWZ / licencji (opcjonalnie — wygeneruje się automatycznie)",
+        "Numer PWZ / licencji",
         validators=[Optional(), Length(max=50)],
     )
     specialization_ids = MultiCheckboxField(
@@ -97,8 +97,8 @@ class BalanceAdjustmentForm(FlaskForm):
     operation = SelectField(
         "Rodzaj operacji",
         choices=[
-            ("add", "Dodaj środki (+ PLN)"),
-            ("subtract", "Odejmij środki (- PLN)"),
+            ("add", "Dodaj środki"),
+            ("subtract", "Odejmij środki"),
         ],
         validators=[DataRequired()],
     )
@@ -111,7 +111,7 @@ class BalanceAdjustmentForm(FlaskForm):
         ],
     )
     note = StringField(
-        "Notatka testowa (opcjonalnie)",
+        "Notatka testowa",
         validators=[Optional(), Length(max=150)],
     )
     submit = SubmitField("Wykonaj operację na saldzie")

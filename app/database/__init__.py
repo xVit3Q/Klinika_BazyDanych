@@ -32,11 +32,12 @@ TABLES_WITH_SOFT_DELETE = {
 
 
 def init_database() -> None:
-    """Importuje wszystkie modele ERD, tworzy tabele w MySQL i zasila kalendarz świąt."""
+    """Importuje wszystkie modele ERD, tworzy/aktualizuje tabele w MySQL i zasila kalendarz świąt."""
     from app.database import models  # noqa: F401
     from app.web.services.holiday_service import sync_polish_holidays_to_db
 
     db.create_all()
+    _ensure_therapist_contact_columns()
     sync_polish_holidays_to_db()
 
 
@@ -123,4 +124,16 @@ def check_database_connection() -> dict[str, Any]:
             "checked_at": datetime.now().strftime("%H:%M:%S"),
             "error": str(exc.orig) if getattr(exc, "orig", None) else str(exc),
         }
+def _ensure_therapist_contact_columns() -> None:
+    """Dodaje kolumny phone_number i contact_email do tabeli therapists, jeśli jeszcze ich nie ma."""
+    inspector = inspect(db.engine)
+    if not inspector.has_table("therapists"):
+        return
+
+    existing_cols = {col["name"] for col in inspector.get_columns("therapists")}
+    with db.engine.begin() as conn:
+        if "phone_number" not in existing_cols:
+            conn.execute(text("ALTER TABLE therapists ADD COLUMN phone_number VARCHAR(20) NULL"))
+        if "contact_email" not in existing_cols:
+            conn.execute(text("ALTER TABLE therapists ADD COLUMN contact_email VARCHAR(255) NULL"))
     

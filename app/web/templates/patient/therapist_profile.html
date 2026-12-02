@@ -1,0 +1,81 @@
+{% extends "base.html" %}
+
+{% block title %}Profil terapeuty — {{ user.full_name }}{% endblock %}
+
+{% block content %}
+<section class="card" style="max-width: 820px; margin: 0 auto;">
+    <div class="section-header" style="margin-bottom: 1.25rem;">
+        <div>
+            <h1>{{ user.full_name }}</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Informacje o specjaliście, prowadzonych konsultacjach oraz dane kontaktowe.
+            </p>
+        </div>
+
+        <a href="{{ back_url }}" class="btn-secondary btn-inline">
+            {{ back_label }}
+        </a>
+    </div>
+
+    <div class="profile-grid">
+        <div class="profile-field-box">
+            <span class="profile-field-label">Imię</span>
+            <div class="profile-field-readonly">{{ user.first_name }}</div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Nazwisko</span>
+            <div class="profile-field-readonly">{{ user.last_name }}</div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">Telefon kontaktowy</span>
+            <div class="profile-field-readonly">
+                {% if therapist.phone_number %}
+                    <a href="tel:{{ therapist.phone_number }}">{{ therapist.phone_number }}</a>
+                {% else %}
+                    <span class="text-muted">Nie podano numeru telefonu</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="profile-field-box">
+            <span class="profile-field-label">E-mail kontaktowy</span>
+            <div class="profile-field-readonly">
+                {% if therapist.contact_email %}
+                    <a href="mailto:{{ therapist.contact_email }}">{{ therapist.contact_email }}</a>
+                {% else %}
+                    <span class="text-muted">Nie podano kontaktowego adresu e-mail</span>
+                {% endif %}
+            </div>
+        </div>
+
+        <div class="profile-field-box" style="grid-column: 1 / -1;">
+            <span class="profile-field-label">Specjalizacje i zakres konsultacji</span>
+            {% if active_specializations %}
+                <div class="spec-badges-list" style="margin-top: 0.4rem;">
+                    {% for spec in active_specializations %}
+                        <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=spec.specialization_id) }}"
+                           class="spec-pill-tag"
+                           style="text-decoration: none;"
+                           title="Przejdź do kalendarza terminów dla specjalizacji {{ spec.name }}">
+                            {{ spec.name }} &bull; {{ spec.duration_minutes }} min &bull; {{ spec.price }}
+                        </a>
+                    {% endfor %}
+                </div>
+            {% else %}
+                <div class="profile-field-readonly">Brak aktywnych specjalizacji</div>
+            {% endif %}
+        </div>
+    </div>
+
+    {% if selected_specialization_id %}
+        <div class="profile-actions-bar" style="margin-top: 1.25rem;">
+            <a href="{{ url_for('patient.book_calendar', therapist_id=therapist.therapist_id, specialization_id=selected_specialization_id) }}"
+               class="btn-primary btn-inline">
+                Przejdź do wyboru terminu &rarr;
+            </a>
+        </div>
+    {% endif %}
+</section>
+{% endblock %}

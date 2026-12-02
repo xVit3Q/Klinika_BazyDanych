@@ -237,7 +237,7 @@ def add_therapist():
 
             step2_form.first_name.data = first_name
             step2_form.last_name.data = last_name
-            step2_form.login_identifier.data = f"{first_name.lower()}.{last_name.lower()}@klinika.pl"
+            step2_form.login_identifier.data = f"{first_name.lower()}.{last_name.lower()}@KlinikaMed.pl"
 
             return render_template(
                 "admin/add_therapist.html",

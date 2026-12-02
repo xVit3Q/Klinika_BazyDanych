@@ -11,7 +11,7 @@
         <div>
             <h1>Profil terapeuty</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Dane Twojego konta pracownika, uprawnienia zawodowe, saldo oraz historia transakcji.
+                Dane Twojego konta pracownika, dane kontaktowe widoczne dla pacjentów, saldo oraz historia transakcji.
             </p>
         </div>
 
@@ -59,9 +59,43 @@
                        hidden>
             </div>
 
-            {# Login / adres e-mail — zarządzany administracyjnie #}
+            {# Numer telefonu do kontaktu z pacjentami (edytowalny przez terapeutę) #}
             <div class="profile-field-box">
-                <span class="profile-field-label">Login / adres e-mail (zarządzany przez administratora)</span>
+                <label for="phoneNumberInput" class="profile-field-label">Telefon kontaktowy (widoczny dla pacjentów)</label>
+                <div id="phoneNumberViewText" class="profile-field-value">
+                    {{ therapist.phone_number if therapist.phone_number else 'Nie podano' }}
+                </div>
+                <input type="text"
+                       id="phoneNumberInput"
+                       name="phone_number"
+                       class="form-control"
+                       maxlength="20"
+                       placeholder="np. +48 500 600 700"
+                       value="{{ therapist.phone_number or '' }}"
+                       data-original="{{ therapist.phone_number or '' }}"
+                       hidden>
+            </div>
+
+            {# E-mail do kontaktu z pacjentami (edytowalny przez terapeutę, niezależny od loginu) #}
+            <div class="profile-field-box">
+                <label for="contactEmailInput" class="profile-field-label">E-mail kontaktowy (widoczny dla pacjentów)</label>
+                <div id="contactEmailViewText" class="profile-field-value">
+                    {{ therapist.contact_email if therapist.contact_email else 'Nie podano' }}
+                </div>
+                <input type="email"
+                       id="contactEmailInput"
+                       name="contact_email"
+                       class="form-control"
+                       maxlength="255"
+                       placeholder="np. kontakt@gabinet.pl"
+                       value="{{ therapist.contact_email or '' }}"
+                       data-original="{{ therapist.contact_email or '' }}"
+                       hidden>
+            </div>
+
+            {# Login do konta — zarządzany administracyjnie #}
+            <div class="profile-field-box">
+                <span class="profile-field-label">Login do konta (zarządzany przez administratora)</span>
                 <div class="profile-field-readonly">{{ user.email }}</div>
             </div>
 
@@ -152,34 +186,34 @@ document.addEventListener("DOMContentLoaded", function () {
     const primaryBtn = document.getElementById("primaryTherapistActionBtn");
     const cancelBtn = document.getElementById("cancelTherapistEditBtn");
 
-    const firstView = document.getElementById("firstNameViewText");
-    const firstInput = document.getElementById("firstNameInput");
-    const lastView = document.getElementById("lastNameViewText");
-    const lastInput = document.getElementById("lastNameInput");
+    const editablePairs = [
+        { view: document.getElementById("firstNameViewText"), input: document.getElementById("firstNameInput") },
+        { view: document.getElementById("lastNameViewText"), input: document.getElementById("lastNameInput") },
+        { view: document.getElementById("phoneNumberViewText"), input: document.getElementById("phoneNumberInput") },
+        { view: document.getElementById("contactEmailViewText"), input: document.getElementById("contactEmailInput") },
+    ];
 
     let isEditing = false;
 
     function enterEditMode() {
         isEditing = true;
-        firstView.hidden = true;
-        lastView.hidden = true;
-        firstInput.hidden = false;
-        lastInput.hidden = false;
+        editablePairs.forEach(pair => {
+            pair.view.hidden = true;
+            pair.input.hidden = false;
+        });
 
         primaryBtn.textContent = "Zapisz zmiany";
         cancelBtn.hidden = false;
-        firstInput.focus();
+        editablePairs[0].input.focus();
     }
 
     function exitEditModeWithoutSaving() {
         isEditing = false;
-        firstInput.value = firstInput.dataset.original || "";
-        lastInput.value = lastInput.dataset.original || "";
-
-        firstInput.hidden = true;
-        lastInput.hidden = true;
-        firstView.hidden = false;
-        lastView.hidden = false;
+        editablePairs.forEach(pair => {
+            pair.input.value = pair.input.dataset.original || "";
+            pair.input.hidden = true;
+            pair.view.hidden = false;
+        });
 
         primaryBtn.textContent = "Zmień dane";
         cancelBtn.hidden = true;

@@ -124,7 +124,7 @@ class Patient(db.Model):
 
 
 class Therapist(db.Model):
-    """Profil terapeuty / lekarza wraz z numerem licencji i wirtualnym saldem."""
+    """Profil terapeuty / lekarza wraz z numerem licencji, danymi kontaktowymi i saldem."""
 
     __tablename__ = "therapists"
 
@@ -136,6 +136,8 @@ class Therapist(db.Model):
         unique=True,
     )
     license_number = db.Column(db.String(50), nullable=False, unique=True)
+    phone_number = db.Column(db.String(20), nullable=True)
+    contact_email = db.Column(db.String(255), nullable=True)
     balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)

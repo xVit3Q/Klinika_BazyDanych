@@ -11,6 +11,7 @@ from app.clinic_settings import (
     CLINIC_SCHEDULE_TABLE,
     PAYMENT_SIMULATION_TABLE,
     SPECIALIZATIONS_TABLE,
+    get_specialization_config,
 )
 from app.database import db
 from app.database.models import (
@@ -555,4 +556,62 @@ def profile():
         wallet_balance=f"{Decimal(patient.balance):.2f}",
         transactions=transactions,
         start_in_edit_mode=start_in_edit_mode,
+    )
+@patient_bp.route("/therapist/<int:therapist_id>")
+@login_required
+@role_required("patient", "admin")
+def therapist_public_profile(therapist_id: int):
+    """Publiczny profil terapeuty (tylko do odczytu) dostępny dla pacjentów."""
+    patient = _resolve_patient_for_view()
+    if patient is None:
+        flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
+        return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
+
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None or not therapist.is_active:
+        flash("Wybrany terapeuta nie jest obecnie dostępny.", "warning")
+        return redirect(url_for("patient.book_select"))
+
+    specialization_id = request.args.get("specialization_id", type=int)
+    back_source = request.args.get("from", "select").strip()
+
+    active_specializations = []
+    for link in therapist.therapist_specializations:
+        if link.is_active and link.specialization and link.specialization.is_active:
+            cfg = get_specialization_config(link.specialization.name)
+            active_specializations.append(
+                {
+                    "specialization_id": link.specialization.specialization_id,
+                    "name": link.specialization.name,
+                    "price": f"{Decimal(link.price):.2f} PLN",
+                    "duration_minutes": cfg["duration_minutes"],
+                }
+            )
+
+    if back_source == "dashboard":
+        back_url = url_for("patient.dashboard")
+        back_label = "← Wróć do moich rezerwacji"
+    elif back_source == "calendar":
+        back_url = url_for(
+            "patient.book_calendar",
+            therapist_id=therapist.therapist_id,
+            specialization_id=specialization_id,
+        )
+        back_label = "← Wróć do kalendarza terminów"
+    else:
+        back_url = url_for(
+            "patient.book_select",
+            specialization_id=specialization_id,
+        )
+        back_label = "← Wróć do listy terapeutów"
+
+    return render_template(
+        "patient/therapist_profile.html",
+        patient=patient,
+        therapist=therapist,
+        user=therapist.user,
+        active_specializations=active_specializations,
+        selected_specialization_id=specialization_id,
+        back_url=back_url,
+        back_label=back_label,
     )

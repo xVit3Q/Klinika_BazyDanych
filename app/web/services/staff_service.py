@@ -1,3 +1,4 @@
+import re
 import secrets
 from datetime import datetime
 from typing import Any
@@ -17,6 +18,39 @@ from app.web.services.payment_service import (
     ensure_therapist_wallet_ready,
     initialize_therapist_wallet,
 )
+
+_POLISH_CHAR_MAP = str.maketrans(
+    "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ",
+    "acelnoszzACELNOSZZ",
+)
+
+
+def build_default_therapist_login(first_name: str, last_name: str) -> str:
+    """
+    Generuje domyślny login terapeuty według wzoru (imie).(nazwisko)@KlinikaMed.pl
+    z automatyczną zamianą polskich znaków diakrytycznych.
+    """
+    norm_first = re.sub(
+        r"[^a-z0-9]", "", first_name.strip().translate(_POLISH_CHAR_MAP).lower()
+    )
+    norm_last = re.sub(
+        r"[^a-z0-9]", "", last_name.strip().translate(_POLISH_CHAR_MAP).lower()
+    )
+    local_part = ".".join(part for part in (norm_first, norm_last) if part) or "terapeuta"
+    candidate = f"{local_part}@KlinikaMed.pl"
+
+    # Jeśli taki login już istnieje w bazie, dopisujemy kolejny numer porządkowy
+    suffix = 2
+    while (
+        db.session.scalars(
+            db.select(User.user_id).where(func.lower(User.email) == candidate.lower())
+        ).first()
+        is not None
+    ):
+        candidate = f"{local_part}{suffix}@KlinikaMed.pl"
+        suffix += 1
+
+    return candidate
 
 
 def get_active_specializations() -> list[Specialization]:
@@ -134,7 +168,7 @@ def create_therapist_with_account(
     """
     clean_first = first_name.strip()
     clean_last = last_name.strip()
-    clean_login = login_identifier.strip().lower()
+    clean_login = login_identifier.strip()
 
     if not clean_first or not clean_last:
         return False, "Podaj imię oraz nazwisko terapeuty."
@@ -149,7 +183,7 @@ def create_therapist_with_account(
         return False, "Wybierz przynajmniej jedną specjalizację terapeuty."
 
     existing_user = db.session.scalars(
-        db.select(User).where(func.lower(User.email) == clean_login)
+        db.select(User).where(func.lower(User.email) == clean_login.lower())
     ).first()
     if existing_user is not None:
         return False, f"Login '{clean_login}' jest już zajęty przez innego użytkownika."

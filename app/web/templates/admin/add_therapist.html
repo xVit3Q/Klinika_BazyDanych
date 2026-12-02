@@ -95,7 +95,7 @@
             {# Login do konta pracownika #}
             <div class="form-group">
                 {{ step2_form.login_identifier.label }}
-                {{ step2_form.login_identifier(class="form-control", placeholder="np. anna.nowak@klinika.pl") }}
+                {{ step2_form.login_identifier(class="form-control", placeholder="np. anna.nowak@KlinikaMed.pl") }}
                 {% for err in step2_form.login_identifier.errors %}
                     <span class="field-error">{{ err }}</span>
                 {% endfor %}

@@ -131,7 +131,8 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
     for res in all_reservations:
         day_obj = res.start_at.date()
         weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
-        therapist_user = res.therapist_specialization.therapist.user
+        therapist_obj = res.therapist_specialization.therapist
+        therapist_user = therapist_obj.user
         spec_name = res.therapist_specialization.specialization.name
         price_dec = Decimal(res.price_at_booking)
 
@@ -148,6 +149,8 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
                     "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
                     "specialization_name": spec_name,
+                    "therapist_id": therapist_obj.therapist_id,
+                    "therapist_is_active": bool(therapist_obj.is_active),
                     "therapist_name": therapist_user.full_name,
                     "price_formatted": f"{price_dec:.2f} PLN",
                     "expires_at_label": res.hold_expires_at.strftime("%H:%M:%S"),
@@ -166,6 +169,8 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
                     "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
                     "specialization_name": spec_name,
+                    "therapist_id": therapist_obj.therapist_id,
+                    "therapist_is_active": bool(therapist_obj.is_active),
                     "therapist_name": therapist_user.full_name,
                     "price_formatted": f"{price_dec:.2f} PLN",
                     "price_raw": f"{price_dec:.2f}",
@@ -188,6 +193,8 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
                     "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
                     "specialization_name": spec_name,
+                    "therapist_id": therapist_obj.therapist_id,
+                    "therapist_is_active": bool(therapist_obj.is_active),
                     "therapist_name": therapist_user.full_name,
                     "reason": res.cancellation_reason,
                     "was_refunded": refunded_payment is not None,

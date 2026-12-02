@@ -69,7 +69,17 @@
                     <td><strong>{{ hold.day_label }}</strong></td>
                     <td>{{ hold.time_label }}</td>
                     <td>{{ hold.specialization_name }}</td>
-                    <td>{{ hold.therapist_name }}</td>
+                    <td>
+                        {% if hold.therapist_is_active %}
+                            <a href="{{ url_for('patient.therapist_public_profile', therapist_id=hold.therapist_id, from='dashboard') }}"
+                               class="therapist-link"
+                               title="Zobacz profil i dane kontaktowe terapeuty">
+                                {{ hold.therapist_name }}
+                            </a>
+                        {% else %}
+                            {{ hold.therapist_name }}
+                        {% endif %}
+                    </td>
                     <td><strong>{{ hold.price_formatted }}</strong></td>
                     <td>
                         <span class="hold-countdown-badge"
@@ -126,7 +136,17 @@
                         <td><strong>{{ visit.day_label }}</strong></td>
                         <td>{{ visit.time_label }}</td>
                         <td>{{ visit.specialization_name }}</td>
-                        <td>{{ visit.therapist_name }}</td>
+                        <td>
+                            {% if visit.therapist_is_active %}
+                                <a href="{{ url_for('patient.therapist_public_profile', therapist_id=visit.therapist_id, from='dashboard') }}"
+                                   class="therapist-link"
+                                   title="Zobacz profil i dane kontaktowe terapeuty">
+                                    {{ visit.therapist_name }}
+                                </a>
+                            {% else %}
+                                {{ visit.therapist_name }}
+                            {% endif %}
+                        </td>
                         <td>{{ visit.price_formatted }}</td>
                         <td>
                             {% if visit.paid_online %}
@@ -189,7 +209,17 @@
                 <tr>
                     <td>{{ item.day_label }}, {{ item.time_label }}</td>
                     <td>{{ item.specialization_name }}</td>
-                    <td>{{ item.therapist_name }}</td>
+                    <td>
+                        {% if item.therapist_is_active %}
+                            <a href="{{ url_for('patient.therapist_public_profile', therapist_id=item.therapist_id, from='dashboard') }}"
+                               class="therapist-link"
+                               title="Zobacz profil i dane kontaktowe terapeuty">
+                                {{ item.therapist_name }}
+                            </a>
+                        {% else %}
+                            {{ item.therapist_name }}
+                        {% endif %}
+                    </td>
                     <td>{{ item.reason }}</td>
                     <td>
                         {% if item.was_refunded %}

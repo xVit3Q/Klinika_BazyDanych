@@ -1,5 +1,6 @@
 from datetime import date
 from decimal import Decimal
+import re
 
 from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
@@ -25,6 +26,9 @@ from app.web.services.schedule_service import (
     save_therapist_schedule_for_days,
 )
 from app.web.services.staff_service import get_therapist_by_id
+
+PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
+EMAIL_PATTERN = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 therapist_bp = Blueprint("therapist", __name__, url_prefix="/therapist")
 
@@ -62,8 +66,8 @@ def dashboard():
 def profile():
     """
     Profil terapeuty:
-    - Imię i nazwisko (edytowalne samodzielnie przez terapeutę)
-    - Login / e-mail konta, numer licencji PWZ, specjalizacje i saldo (tylko do odczytu)
+    - Imię, nazwisko, telefon kontaktowy oraz kontaktowy e-mail (edytowalne przez terapeutę)
+    - Login konta, numer licencji PWZ, specjalizacje i saldo (tylko do odczytu)
     - Historia transakcji związanych z wizytami
     """
     therapist = _get_logged_in_therapist()
@@ -76,6 +80,8 @@ def profile():
     if request.method == "POST":
         raw_first = request.form.get("first_name", "").strip()
         raw_last = request.form.get("last_name", "").strip()
+        raw_phone = request.form.get("phone_number", "").strip()
+        raw_contact_email = request.form.get("contact_email", "").strip()
 
         if not raw_first or not raw_last:
             flash("Imię oraz nazwisko terapeuty nie mogą być puste.", "danger")
@@ -85,9 +91,30 @@ def profile():
             flash("Imię i nazwisko mogą zawierać maksymalnie 100 znaków.", "danger")
             return redirect(url_for("therapist.profile", edit="1"))
 
+        if raw_phone:
+            if not PHONE_PATTERN.match(raw_phone):
+                flash(
+                    "Nieprawidłowy format numeru telefonu (użyj 7–20 cyfr, opcjonalnie ze znakiem + lub spacjami).",
+                    "danger",
+                )
+                return redirect(url_for("therapist.profile", edit="1"))
+            cleaned_phone = raw_phone
+        else:
+            cleaned_phone = None
+
+        if raw_contact_email:
+            if len(raw_contact_email) > 255 or not EMAIL_PATTERN.match(raw_contact_email):
+                flash("Podaj poprawny kontaktowy adres e-mail (np. kontakt@gabinet.pl).", "danger")
+                return redirect(url_for("therapist.profile", edit="1"))
+            cleaned_contact_email = raw_contact_email
+        else:
+            cleaned_contact_email = None
+
         try:
             therapist.user.first_name = raw_first
             therapist.user.last_name = raw_last
+            therapist.phone_number = cleaned_phone
+            therapist.contact_email = cleaned_contact_email
             db.session.commit()
             flash("Zapisano zmiany w danych profilu terapeuty.", "success")
             return redirect(url_for("therapist.profile"))
