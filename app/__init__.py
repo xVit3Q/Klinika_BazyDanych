@@ -23,7 +23,7 @@ def _resolve_database_uri() -> str:
     return f"mysql+pymysql://{db_user}:{db_pass}@{db_host}:{db_port}/{db_name}"
 
 
-def create_app() -> Flask:
+def create_app(initialize_db_on_startup: bool = True) -> Flask:
     """Fabryka głównej instancji aplikacji Flask."""
     load_dotenv()
 
@@ -103,16 +103,20 @@ def create_app() -> Flask:
             "header_therapist_balance": header_therapist_balance,
         }
 
-    # 6. Weryfikacja połączenia i struktur tabel przy starcie aplikacji
-    with app.app_context():
-        try:
-            from app.database import models  # noqa: F401
-            db.create_all()
-        except Exception as exc:
-            app.logger.warning(
-                "Nie udało się automatycznie zainicjalizować bazy przy starcie "
-                "(sprawdź połączenie z MySQL i plik .env): %s",
-                exc,
-            )
+    if initialize_db_on_startup:
+    # 6. Inicjalizacja struktury bazy danych przy starcie aplikacji
+        with app.app_context():
+            try:
+                from app.database import init_database
+
+                init_database(seed_holidays=False)
+
+            except Exception as exc:
+                db.session.rollback()
+                app.logger.warning(
+                    "Nie udało się automatycznie zainicjalizować bazy przy starcie "
+                    "(sprawdź połączenie z MySQL i plik .env): %s",
+                    exc,
+                )
 
     return app
