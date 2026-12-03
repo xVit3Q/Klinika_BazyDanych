@@ -1,3 +1,5 @@
+from datetime import date
+
 from flask import Blueprint, flash, redirect, render_template, url_for
 from flask_login import current_user, login_required, login_user, logout_user
 from sqlalchemy.exc import SQLAlchemyError
@@ -17,7 +19,6 @@ def _redirect_for_user(user: User):
     if user.is_therapist:
         return redirect(url_for("therapist.dashboard"))
     return redirect(url_for("patient.dashboard"))
-
 
 
 @auth_bp.route("/login", methods=["GET", "POST"])
@@ -53,11 +54,14 @@ def register():
     form = PatientRegisterForm()
     if form.validate_on_submit():
         try:
+            cleaned_phone = (form.phone_number.data or "").strip() or None
             success, message = register_patient(
                 email=form.email.data,
                 first_name=form.first_name.data,
                 last_name=form.last_name.data,
                 password=form.password.data,
+                birth_date=form.birth_date.data,
+                phone_number=cleaned_phone,
             )
             if success:
                 flash(message, "success")
@@ -67,7 +71,11 @@ def register():
         except SQLAlchemyError:
             flash("Błąd bazy danych podczas rejestracji konta.", "danger")
 
-    return render_template("auth/register.html", form=form)
+    return render_template(
+        "auth/register.html",
+        form=form,
+        max_birth_date=date.today().isoformat(),
+    )
 
 
 @auth_bp.route("/logout")

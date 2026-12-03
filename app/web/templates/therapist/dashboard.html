@@ -3,10 +3,8 @@
 {% set is_admin_view = is_admin_preview | default(false) %}
 
 {% if is_admin_view %}
-    {% set profile_url = url_for('admin.therapist_profile', therapist_id=therapist.therapist_id) %}
     {% set cancel_day_url = url_for('admin.cancel_therapist_day_route', therapist_id=therapist.therapist_id) %}
 {% else %}
-    {% set profile_url = url_for('therapist.profile') %}
     {% set cancel_day_url = url_for('therapist.cancel_day_route') %}
 {% endif %}
 
@@ -67,10 +65,6 @@
                 Zarządzaj wizytami oraz swoim grafikiem pracy.
             </p>
         </div>
-
-        <a href="{{ profile_url }}" class="btn-secondary btn-inline">
-            Profil
-        </a>
     </div>
 
     <div class="tabs-bar">

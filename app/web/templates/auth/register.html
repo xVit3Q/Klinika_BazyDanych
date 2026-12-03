@@ -35,6 +35,22 @@
         </div>
 
         <div class="form-group">
+            {{ form.birth_date.label }}
+            {{ form.birth_date(class="form-control", min="1900-01-01", max=max_birth_date) }}
+            {% for error in form.birth_date.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
+            {{ form.phone_number.label }}
+            {{ form.phone_number(class="form-control", maxlength="20", placeholder="np. +48 500 600 700") }}
+            {% for error in form.phone_number.errors %}
+                <span class="field-error">{{ error }}</span>
+            {% endfor %}
+        </div>
+
+        <div class="form-group">
             {{ form.password.label }}
             {{ form.password(class="form-control", placeholder="Minimum 4 znaki") }}
             {% for error in form.password.errors %}

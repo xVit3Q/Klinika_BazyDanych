@@ -1,13 +1,16 @@
+import re
+from datetime import date
+
 from flask import current_app
 from flask_wtf import FlaskForm
-from wtforms import PasswordField, StringField, SubmitField
-from wtforms.validators import DataRequired, Email, Length, ValidationError
+from wtforms import DateField, PasswordField, StringField, SubmitField
+from wtforms.validators import DataRequired, Email, Length, Optional, ValidationError
 
 from app.database.repositories import UserRepository
 
 
 class LoginForm(FlaskForm):
-    """Formularz logowania — przyjmuje login 'admin' lub adres e-mail pacjenta."""
+    """Formularz logowania — przyjmuje login 'admin' lub adres e-mail użytkownika."""
 
     email = StringField(
         "Login lub adres e-mail",
@@ -50,6 +53,20 @@ class PatientRegisterForm(FlaskForm):
             Length(max=100),
         ],
     )
+    birth_date = DateField(
+        "Data urodzenia",
+        format="%Y-%m-%d",
+        validators=[
+            DataRequired(message="Podaj datę urodzenia."),
+        ],
+    )
+    phone_number = StringField(
+        "Numer telefonu (opcjonalnie)",
+        validators=[
+            Optional(),
+            Length(max=20, message="Numer telefonu może mieć maksymalnie 20 znaków."),
+        ],
+    )
     password = PasswordField(
         "Hasło",
         validators=[
@@ -70,3 +87,22 @@ class PatientRegisterForm(FlaskForm):
         user_repo = UserRepository()
         if user_repo.get_by_email(normalized_email) is not None:
             raise ValidationError("Konto z takim adresem e-mail już istnieje. Użyj innego adresu lub zaloguj się.")
+
+    def validate_birth_date(self, field: DateField) -> None:
+        """Blokuje datę urodzenia z przyszłości lub sprzed 1900 roku."""
+        if field.data is None:
+            return
+        if field.data > date.today():
+            raise ValidationError("Data urodzenia nie może być datą z przyszłości.")
+        if field.data < date(1900, 1, 1):
+            raise ValidationError("Podaj poprawną datę urodzenia (po 1900 roku).")
+
+    def validate_phone_number(self, field: StringField) -> None:
+        """Sprawdza format numeru telefonu tylko wtedy, gdy został wpisany."""
+        raw_value = (field.data or "").strip()
+        if not raw_value:
+            return
+        if not re.fullmatch(r"[0-9+\-\s()]{6,20}", raw_value):
+            raise ValidationError(
+                "Podaj poprawny numer telefonu (6–20 znaków: cyfry, spacje, +, -)."
+            )
