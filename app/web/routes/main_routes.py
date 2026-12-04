@@ -1,16 +1,59 @@
-from flask import Blueprint, redirect, render_template, url_for
-from flask_login import current_user
+from flask import Blueprint, render_template
+
+from app.clinic_settings import (
+    CLINIC_SCHEDULE_TABLE,
+    SPECIALIZATIONS_TABLE,
+    get_specialization_config,
+)
+from app.web.services.staff_service import (
+    get_active_specializations,
+    get_all_therapists,
+)
 
 main_bp = Blueprint("main", __name__)
 
 
+def get_home_context() -> dict:
+    """Pobiera specjalizacje i aktywnych specjalistów do wyświetlenia na stronie głównej."""
+    specializations = []
+    therapists = []
+
+    try:
+        for spec in get_active_specializations():
+            cfg = get_specialization_config(spec.name)
+            price = cfg["price"]
+            specializations.append(
+                {
+                    "name": spec.name,
+                    "duration_minutes": cfg["duration_minutes"],
+                    "price": f"{int(price)}" if price == int(price) else f"{price:.2f}",
+                    "description": cfg.get("description", ""),
+                }
+            )
+        therapists = get_all_therapists(include_inactive=False)
+    except Exception:
+        pass
+
+    if not specializations:
+        for item in SPECIALIZATIONS_TABLE:
+            price = item["price"]
+            specializations.append(
+                {
+                    "name": item["name"],
+                    "duration_minutes": item["duration_minutes"],
+                    "price": f"{int(price)}" if price == int(price) else f"{price:.2f}",
+                    "description": item.get("description", ""),
+                }
+            )
+
+    return {
+        "specializations": specializations,
+        "therapists": therapists,
+        "hold_minutes": CLINIC_SCHEDULE_TABLE["reservation_hold_minutes"],
+    }
+
+
 @main_bp.route("/")
 def index():
-    """Strona startowa — przekierowuje zalogowanych do ich paneli."""
-    if current_user.is_authenticated:
-        if current_user.is_admin:
-            return redirect(url_for("admin.dashboard"))
-        if current_user.is_patient:
-            return redirect(url_for("patient.dashboard"))
-
-    return render_template("index.html")
+    """Strona startowa kliniki."""
+    return render_template("index.html", **get_home_context())

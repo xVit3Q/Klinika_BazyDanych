@@ -1,17 +1,236 @@
 {% extends "base.html" %}
 
-{% block title %}Start — System Rezerwacji Wizyt{% endblock %}
+{% block title %}KlinikaMed — Profesjonalna opieka medyczna i terapeutyczna{% endblock %}
+{% block main_class %}container container-wide{% endblock %}
 
 {% block content %}
-<section class="card form-card">
-    <h1>Prywatna Klinika</h1>
-    <p class="subtitle">
-        Zaloguj się na swoje konto lub załóż nowe konto pacjenta, aby zarządzać wizytami.
-    </p>
+{#SEKCJA POWITALNA#}
+<section id="hero" class="home-hero">
+    <div class="home-hero-text">
+        <span class="home-eyebrow">Prywatna Klinika Specjalistyczna i Terapeutyczna</span>
+        <h1 class="home-hero-title">
+            Profesjonalna opieka i wsparcie
+            <span class="home-hero-accent">Umów wizytę online w 2 minuty</span>
+        </h1>
+        <p class="home-hero-lead">
+            Zadbaj o swoje zdrowie z zespołem doświadczonych lekarzy i terapeutów.
+            Przejrzysty grafik w czasie rzeczywistym, natychmiastowa rezerwacja i pełna kontrola nad terminami.
+        </p>
 
-    <div class="button-stack">
-        <a href="{{ url_for('auth.login') }}" class="btn-primary btn-link">Zaloguj się</a>
-        <a href="{{ url_for('auth.register') }}" class="btn-secondary btn-link">Zarejestruj się</a>
+        <ul class="home-benefits-list">
+            <li>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+                <span>Szybka rezerwacja w 2 minuty bez czekania na infolinii</span>
+            </li>
+            <li>
+                <svg width="19" height="19" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <path d="M9 16l2 2 4-4"></path>
+                </svg>
+                <span>Bezpłatne odwołanie wizyty do 24h przed terminem ze zwrotem na saldo</span>
+            </li>
+        </ul>
+
+        <div class="home-hero-actions">
+            {% if current_user.is_authenticated %}
+                {% if current_user.is_patient %}
+                    <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline home-cta-btn">Umów wizytę</a>
+                    <a href="{{ url_for('patient.dashboard') }}" class="btn-secondary home-cta-btn">Moje wizyty</a>
+                {% elif current_user.is_therapist %}
+                    <a href="{{ url_for('therapist.dashboard') }}" class="btn-primary btn-inline home-cta-btn">Panel terapeuty</a>
+                    <a href="{{ url_for('therapist.dashboard', tab='schedule') }}" class="btn-secondary home-cta-btn">Mój grafik</a>
+                {% elif current_user.is_admin %}
+                    <a href="{{ url_for('admin.dashboard') }}" class="btn-primary btn-inline home-cta-btn">Panel administratora</a>
+                    <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary home-cta-btn">Zarządzaj pracownikami</a>
+                {% endif %}
+            {% else %}
+                <a href="{{ url_for('auth.register') }}" class="btn-primary btn-inline home-cta-btn">Umów wizytę</a>
+                <a href="#specjalizacje" class="btn-secondary home-cta-btn">Zobacz specjalizacje</a>
+            {% endif %}
+        </div>
+    </div>
+
+    <div class="home-hero-visual">
+        <img src="{{ url_for('static', filename='img/clinic-hero.png') }}"
+             alt="Konsultacja lekarska i terapeutyczna w KlinikaMed"
+             class="home-hero-img"
+             onerror="var v=this.closest('.home-hero-visual'); var h=this.closest('.home-hero'); if(v) v.style.display='none'; if(h) h.classList.add('home-hero-no-img');">
     </div>
 </section>
+
+{#JAK TO DZIAŁA — 3 KROKI#}
+<section id="jak-to-dziala" class="home-section">
+    <h2 class="home-section-title">Jak to działa? Rezerwacja w 3 prostych krokach</h2>
+
+    <div class="home-steps-grid">
+        <article class="home-step-card">
+            <div class="home-step-icons" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <rect x="3" y="4" width="18" height="18" rx="2" ry="2"></rect>
+                    <line x1="16" y1="2" x2="16" y2="6"></line>
+                    <line x1="8" y1="2" x2="8" y2="6"></line>
+                    <line x1="3" y1="10" x2="21" y2="10"></line>
+                    <path d="M8 14h.01M12 14h.01M16 14h.01M8 18h.01M12 18h.01"></path>
+                </svg>
+            </div>
+            <h3>1. Wybierz specjalizację i termin</h3>
+            <p>
+                Wybierz rodzaj konsultacji i sprawdź wolne godziny w interaktywnym kalendarzu specjalisty
+                z automatycznym wykluczeniem świąt oraz dni wolnych.
+            </p>
+        </article>
+
+        <article class="home-step-card">
+            <div class="home-step-icons" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <circle cx="12" cy="12" r="10"></circle>
+                    <polyline points="12 6 12 12 16 14"></polyline>
+                </svg>
+            </div>
+            <h3>2. Zarezerwuj i opłać w {{ hold_minutes or 15 }} minut</h3>
+            <p>
+                Twój termin zostaje zablokowany na {{ hold_minutes or 15 }} minut. Opłać go wygodnie online
+                (BLIK / karta) lub wybierz płatność na miejscu w recepcji.
+            </p>
+        </article>
+
+        <article class="home-step-card">
+            <div class="home-step-icons" aria-hidden="true">
+                <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                    <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"></path>
+                    <polyline points="9 12 11 14 15 10"></polyline>
+                </svg>
+            </div>
+            <h3>3. Przyjdź na wizytę lub odwołaj</h3>
+            <p>
+                Masz stały podgląd potwierdzonej wizyty w panelu pacjenta. Możesz ją bezpłatnie odwołać
+                do 24h przed terminem z pełnym zwrotem środków na saldo.
+            </p>
+        </article>
+    </div>
+</section>
+
+{#NASZE SPECJALIZACJE#}
+<section id="specjalizacje" class="home-section">
+    <div class="home-specs-layout">
+        <div class="home-specs-intro">
+            <h2>Nasze<br>Specjalizacje</h2>
+            <p>
+                Dobierz formę wsparcia dopasowaną do swoich potrzeb. Wszystkie wizyty realizowane są
+                przez certyfikowanych specjalistów w przejrzystym cenniku.
+            </p>
+        </div>
+
+        <div class="home-specs-cards">
+            {% set card_themes = ["spec-theme-navy", "spec-theme-teal", "spec-theme-green", "spec-theme-slate"] %}
+
+            {% if current_user.is_authenticated and (current_user.is_patient or current_user.is_admin) %}
+                {% set spec_action_url = url_for('patient.book_select') %}
+                {% set spec_action_label = "Sprawdź terminy" %}
+            {% elif current_user.is_authenticated and current_user.is_therapist %}
+                {% set spec_action_url = url_for('therapist.dashboard', tab='schedule') %}
+                {% set spec_action_label = "Zobacz grafik" %}
+            {% else %}
+                {% set spec_action_url = url_for('auth.login') %}
+                {% set spec_action_label = "Sprawdź terminy" %}
+            {% endif %}
+
+            {% for item in specializations %}
+                {% set theme_class = card_themes[loop.index0 % card_themes|length] %}
+                <div class="home-spec-card {{ theme_class }}">
+                    <div>
+                        <h3>{{ item.name }}</h3>
+                        <p class="home-spec-meta">
+                            {{ item.duration_minutes }} min / {{ item.price }} PLN
+                        </p>
+                        {% if item.description %}
+                            <p class="home-spec-desc">{{ item.description }}</p>
+                        {% endif %}
+                    </div>
+                    <a href="{{ spec_action_url }}" class="home-spec-btn">{{ spec_action_label }}</a>
+                </div>
+            {% endfor %}
+        </div>
+    </div>
+</section>
+
+{#NASI SPECJALIŚCI#}
+<section id="specjalisci" class="home-section">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h2 class="home-section-title" style="margin-bottom: 0.25rem;">Nasi Specjaliści</h2>
+            <p class="subtitle" style="margin-bottom: 0;">Zespół doświadczonych lekarzy i terapeutów przyjmujących w naszej klinice.</p>
+        </div>
+        {% if current_user.is_authenticated %}
+            {% if current_user.is_patient or current_user.is_admin %}
+                <a href="{{ url_for('patient.book_select') }}" class="btn-secondary btn-sm">Umów wizytę</a>
+            {% elif current_user.is_therapist %}
+                <a href="{{ url_for('therapist.profile') }}" class="btn-secondary btn-sm">Mój profil</a>
+            {% endif %}
+        {% else %}
+            <a href="{{ url_for('auth.register') }}" class="btn-secondary btn-sm">Załóż konto pacjenta</a>
+        {% endif %}
+    </div>
+
+    {% if therapists %}
+        <div class="home-therapists-grid">
+            {% for th in therapists %}
+                <div class="home-therapist-card">
+                    <div class="home-therapist-top">
+                        <div class="home-avatar-circle">
+                            {{ th.user.first_name[:1] }}{{ th.user.last_name[:1] }}
+                        </div>
+                        <div>
+                            <h3>{{ th.user.full_name }}</h3>
+                            <span class="home-license-tag">Nr PWZ: {{ th.license_number }}</span>
+                        </div>
+                    </div>
+
+                    <div class="spec-badges-list">
+                        {% for link in th.therapist_specializations if link.is_active and link.specialization and link.specialization.is_active %}
+                            <span class="spec-pill-tag">{{ link.specialization.name }}</span>
+                        {% endfor %}
+                    </div>
+                </div>
+            {% endfor %}
+        </div>
+    {% else %}
+        <div class="card">
+            <p class="subtitle" style="margin-bottom: 0;">
+                Zaloguj się lub utwórz darmowe konto pacjenta, aby przeglądać pełną listę naszych specjalistów
+                oraz ich wolne terminy w kalendarzu.
+            </p>
+        </div>
+    {% endif %}
+</section>
+
+{#STOPKA KLINIKI#}
+<footer class="home-footer">
+    <div>
+        <strong>KlinikaMed — Prywatna Klinika Specjalistyczna i Terapeutyczna</strong>
+        <p>Poniedziałek – Niedziela: 06:00 – 22:00 &bull; Rejestracja online 24/7</p>
+    </div>
+    <div class="home-footer-links">
+        {% if current_user.is_authenticated %}
+            {% if current_user.is_admin %}
+                <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
+                <a href="{{ url_for('admin.manage_staff') }}">Pracownicy</a>
+            {% elif current_user.is_therapist %}
+                <a href="{{ url_for('therapist.dashboard') }}">Panel terapeuty</a>
+                <a href="{{ url_for('therapist.profile') }}">Profil</a>
+            {% elif current_user.is_patient %}
+                <a href="{{ url_for('patient.dashboard') }}">Moje wizyty</a>
+                <a href="{{ url_for('patient.book_select') }}">Zapisy na wizytę</a>
+            {% endif %}
+        {% else %}
+            <a href="{{ url_for('auth.login') }}">Panel logowania</a>
+            <a href="{{ url_for('auth.register') }}">Rejestracja pacjenta</a>
+        {% endif %}
+    </div>
+</footer>
 {% endblock %}
