@@ -3,12 +3,34 @@
 {% block title %}Profil terapeuty: {{ user.full_name }} — Podgląd administratora{% endblock %}
 
 {% block content %}
+<style>
+    .therapist-profile-layout {
+        display: grid;
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+        gap: 1rem;
+        margin-bottom: 1rem;
+    }
+    .therapist-profile-layout .spec-admin-box {
+        grid-column: 1 / -1;
+    }
+    @media (max-width: 960px) {
+        .therapist-profile-layout {
+            grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+    }
+    @media (max-width: 560px) {
+        .therapist-profile-layout {
+            grid-template-columns: 1fr;
+        }
+    }
+</style>
+
 <section class="card">
     <div class="section-header" style="margin-bottom: 1rem;">
         <div>
             <h1>Profil terapeuty — {{ user.full_name }}</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Podgląd danych osobowych, uprawnień zawodowych, salda oraz historii transakcji pracownika.
+                Podgląd danych osobowych, zarządzanie specjalizacjami pracownika, saldo oraz historia transakcji.
             </p>
         </div>
 
@@ -23,14 +45,14 @@
         </div>
     </div>
 
-    <div class="profile-grid">
+    <div class="therapist-profile-layout">
         <div class="profile-field-box">
             <span class="profile-field-label">Imię i nazwisko</span>
             <div class="profile-field-value">{{ user.full_name }}</div>
         </div>
 
         <div class="profile-field-box">
-            <span class="profile-field-label">Login / adres e-mail konta</span>
+            <span class="profile-field-label">Adres e-mail / login konta</span>
             <div class="profile-field-value">{{ user.email }}</div>
         </div>
 
@@ -44,17 +66,80 @@
             <div class="profile-field-balance">{{ wallet_balance }} PLN</div>
         </div>
 
-        <div class="profile-field-box" style="grid-column: 1 / -1;">
-            <span class="profile-field-label">Przypisane specjalizacje i stawki konsultacji</span>
-            {% if active_specializations %}
-                <div class="spec-badges-list">
-                    {% for spec in active_specializations %}
-                        <span class="spec-pill-tag">{{ spec.name }} — {{ spec.price }}</span>
-                    {% endfor %}
+        {# Ramka specjalizacji wyrównana dokładnie do 4 kafelków powyżej #}
+        <div class="profile-field-box spec-admin-box">
+            <form id="therapistSpecializationsForm"
+                  method="POST"
+                  action="{{ url_for('admin.update_therapist_specializations', therapist_id=therapist.therapist_id) }}"
+                  class="spec-admin-form">
+                {% if csrf_token is defined %}
+                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                {% endif %}
+                <input type="hidden" name="confirm_cancel" id="confirmCancelInput" value="0">
+
+                <div>
+                    <span class="profile-field-label">Przypisane specjalizacje i stawki konsultacji</span>
+
+                    <div id="specsViewContainer">
+                        {% if active_specializations %}
+                            <div class="spec-badges-list">
+                                {% for spec in active_specializations %}
+                                    <span class="spec-pill-tag">{{ spec.name }} — {{ spec.price }}</span>
+                                {% endfor %}
+                            </div>
+                        {% else %}
+                            <div class="profile-field-readonly">Brak aktywnych specjalizacji</div>
+                        {% endif %}
+                    </div>
+
+                    <div id="specsEditContainer" hidden>
+                        {% if all_specializations %}
+                            <div class="spec-checklist">
+                                {% for spec in all_specializations %}
+                                    <label class="spec-checklist-row">
+                                        <span class="spec-checklist-info">
+                                            <strong>{{ spec.name }}</strong>
+                                            <span class="text-muted">({{ spec.price }})</span>
+                                            {% if spec.is_assigned and spec.upcoming_visits > 0 %}
+                                                <span class="badge badge-info" style="margin-bottom: 0;">
+                                                    Zaplanowane wizyty: {{ spec.upcoming_visits }}
+                                                </span>
+                                            {% endif %}
+                                        </span>
+
+                                        <span class="spec-checkbox-wrapper">
+                                            <input type="checkbox"
+                                                   name="specialization_ids"
+                                                   value="{{ spec.specialization_id }}"
+                                                   class="spec-native-checkbox"
+                                                   data-spec-name="{{ spec.name }}"
+                                                   data-upcoming-visits="{{ spec.upcoming_visits }}"
+                                                   data-initial-checked="{{ '1' if spec.is_assigned else '0' }}"
+                                                   {% if spec.is_assigned %}checked{% endif %}>
+                                            <span class="spec-custom-box" aria-hidden="true"></span>
+                                        </span>
+                                    </label>
+                                {% endfor %}
+                            </div>
+                        {% else %}
+                            <div class="profile-field-readonly">Brak zdefiniowanych specjalizacji w systemie.</div>
+                        {% endif %}
+                    </div>
                 </div>
-            {% else %}
-                <div class="profile-field-readonly">Brak aktywnych specjalizacji</div>
-            {% endif %}
+
+                {# Kompaktowe przyciski Edytuj / Zapisz + Anuluj w prawym dolnym rogu #}
+                <div class="spec-box-footer">
+                    <button type="button" id="editSpecsBtn" class="btn-primary btn-inline btn-sm" style="width: auto;">
+                        Edytuj
+                    </button>
+                    <button type="submit" id="saveSpecsBtn" class="btn-primary btn-inline btn-sm" style="width: auto;" hidden>
+                        Zapisz
+                    </button>
+                    <button type="button" id="cancelSpecsBtn" class="btn-secondary btn-inline btn-sm" style="width: auto;" hidden>
+                        Anuluj
+                    </button>
+                </div>
+            </form>
         </div>
     </div>
 </section>
@@ -143,4 +228,72 @@
         <p class="text-muted">Brak zarejestrowanych operacji na koncie terapeuty.</p>
     {% endif %}
 </section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const specsForm = document.getElementById("therapistSpecializationsForm");
+    const confirmCancelInput = document.getElementById("confirmCancelInput");
+    const viewContainer = document.getElementById("specsViewContainer");
+    const editContainer = document.getElementById("specsEditContainer");
+    const editBtn = document.getElementById("editSpecsBtn");
+    const saveBtn = document.getElementById("saveSpecsBtn");
+    const cancelBtn = document.getElementById("cancelSpecsBtn");
+    const checkboxes = document.querySelectorAll(".spec-native-checkbox");
+
+    function enterSpecsEditMode() {
+        confirmCancelInput.value = "0";
+        viewContainer.hidden = true;
+        editContainer.hidden = false;
+        editBtn.hidden = true;
+        saveBtn.hidden = false;
+        cancelBtn.hidden = false;
+    }
+
+    function exitSpecsEditMode() {
+        confirmCancelInput.value = "0";
+        checkboxes.forEach(cb => {
+            cb.checked = cb.dataset.initialChecked === "1";
+        });
+        editContainer.hidden = true;
+        viewContainer.hidden = false;
+        saveBtn.hidden = true;
+        cancelBtn.hidden = true;
+        editBtn.hidden = false;
+    }
+
+    specsForm.addEventListener("submit", function (event) {
+        confirmCancelInput.value = "0";
+
+        const removedBookedSpecs = [];
+        let totalVisitsToCancel = 0;
+
+        checkboxes.forEach(cb => {
+            const wasAssigned = cb.dataset.initialChecked === "1";
+            const isNowChecked = cb.checked;
+            const upcomingVisits = parseInt(cb.dataset.upcomingVisits || "0", 10);
+
+            if (wasAssigned && !isNowChecked && upcomingVisits > 0) {
+                removedBookedSpecs.push(cb.dataset.specName);
+                totalVisitsToCancel += upcomingVisits;
+            }
+        });
+
+        if (removedBookedSpecs.length > 0) {
+            const specListText = removedBookedSpecs.join(", ");
+            const confirmMessage =
+                `Czy jesteś pewny usunięcia u terapeuty specjalizacji: ${specListText}, do których zapisali się już pacjenci?\n\n` +
+                `Potwierdzenie skutkować będzie odwołaniem: ${totalVisitsToCancel} wizyt.`;
+
+            if (!window.confirm(confirmMessage)) {
+                event.preventDefault();
+                return;
+            }
+            confirmCancelInput.value = "1";
+        }
+    });
+
+    editBtn.addEventListener("click", enterSpecsEditMode);
+    cancelBtn.addEventListener("click", exitSpecsEditMode);
+});
+</script>
 {% endblock %}

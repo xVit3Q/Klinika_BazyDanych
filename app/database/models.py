@@ -124,7 +124,7 @@ class Patient(db.Model):
 
 
 class Therapist(db.Model):
-    """Profil terapeuty / lekarza wraz z numerem licencji, danymi kontaktowymi i saldem."""
+    """Profil terapeuty / lekarza wraz z numerem licencji, numerem telefonu i saldem."""
 
     __tablename__ = "therapists"
 
@@ -137,7 +137,6 @@ class Therapist(db.Model):
     )
     license_number = db.Column(db.String(50), nullable=False, unique=True)
     phone_number = db.Column(db.String(20), nullable=True)
-    contact_email = db.Column(db.String(255), nullable=True)
     balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
@@ -336,12 +335,14 @@ class WalletTransaction(db.Model):
     reservation = db.relationship("Reservation")
     payment = db.relationship("Payment")
 
+
 class DayOff(db.Model):
     """
     Tabela dni wolnych od pracy:
     - day_type='HOLIDAY', therapist_id=None -> święta państwowe (z biblioteki holidays)
     - day_type='VACATION', therapist_id=<id> -> przyszłe urlopy indywidualnych terapeutów
     """
+
     __tablename__ = "days_off"
 
     day_off_id = db.Column(db.Integer, primary_key=True, autoincrement=True)

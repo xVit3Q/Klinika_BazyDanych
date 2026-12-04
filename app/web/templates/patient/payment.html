@@ -48,7 +48,7 @@
         </div>
         <div class="summary-item">
             <span class="summary-label">Kwota do zapłaty</span>
-            <strong class="summary-price">{{ booking.price_formatted }} PLN</strong>
+            <strong class="summary-price">{{ booking.price_formatted }}</strong>
         </div>
     </div>
 </section>
@@ -99,7 +99,7 @@
 
         <div style="max-width: 340px; margin: 1.25rem auto 0 auto;">
             <button type="button" id="submitCodePaymentBtn" class="btn-primary">
-                Potwierdź płatność ({{ booking.price_formatted }} PLN)
+                Potwierdź płatność ({{ booking.price_formatted }})
             </button>
         </div>
     </div>
@@ -109,7 +109,7 @@
         <h3>Płatność na miejscu w klinice</h3>
         <p class="subtitle" style="margin-bottom: 1rem;">
             Twoje wirtualne saldo (<strong>{{ wallet_balance }} PLN</strong>) nie zostanie teraz obciążone.
-            Opłatę w wysokości <strong>{{ booking.price_formatted }} PLN</strong> uregulujesz w recepcji kliniki przed rozpoczęciem wizyty.
+            Opłatę w wysokości <strong>{{ booking.price_formatted }}</strong> uregulujesz w recepcji kliniki przed rozpoczęciem wizyty.
         </p>
         <div style="max-width: 340px; margin: 0 auto;">
             <button type="button" id="submitOnSiteBtn" class="btn-primary">

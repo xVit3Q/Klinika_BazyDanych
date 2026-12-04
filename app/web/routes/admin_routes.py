@@ -8,7 +8,13 @@ from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
 from app.database import db
-from app.database.models import Patient, Reservation, Schedule
+from app.database.models import (
+    Patient,
+    Reservation,
+    Schedule,
+    Specialization,
+    TherapistSpecialization,
+)
 from app.web import role_required
 from app.web.forms.admin_forms import (
     AddTherapistStep1Form,
@@ -46,6 +52,35 @@ from app.web.services.system_service import get_system_diagnostics
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
 
+def _resolve_specialization_price(spec: Specialization) -> Decimal:
+    """Wyznacza domyślną stawkę dla danej specjalizacji na podstawie ustawień kliniki lub bazy."""
+    if isinstance(SPECIALIZATIONS_TABLE, dict):
+        entry = SPECIALIZATIONS_TABLE.get(spec.name) or SPECIALIZATIONS_TABLE.get(spec.specialization_id)
+        if isinstance(entry, dict) and ("price" in entry or "default_price" in entry):
+            return Decimal(str(entry.get("price") or entry.get("default_price")))
+        if isinstance(entry, (int, float, Decimal, str)):
+            return Decimal(str(entry))
+    elif isinstance(SPECIALIZATIONS_TABLE, (list, tuple)):
+        for item in SPECIALIZATIONS_TABLE:
+            if isinstance(item, dict) and (
+                item.get("name") == spec.name
+                or item.get("specialization_id") == spec.specialization_id
+            ):
+                raw_price = item.get("price") or item.get("default_price")
+                if raw_price is not None:
+                    return Decimal(str(raw_price))
+
+    existing_rate = db.session.scalar(
+        db.select(TherapistSpecialization.price)
+        .where(TherapistSpecialization.specialization_id == spec.specialization_id)
+        .limit(1)
+    )
+    if existing_rate is not None:
+        return Decimal(str(existing_rate))
+
+    return Decimal("150.00")
+
+
 # ==============================================================================
 # 1. DIAGNOSTYKA SYSTEMU I STATUS BAZY DANYCH
 # ==============================================================================
@@ -67,7 +102,6 @@ def health_check():
     db_status = diagnostics["db_status"]
     http_code = 200 if db_status["connected"] and db_status["all_tables_ready"] else 503
 
-    # 1. Tworzymy obiekt odpowiedzi Flask (zamiast od razu robić return)
     response = jsonify(
         {
             "status": "ok" if http_code == 200 else "degraded",
@@ -80,17 +114,13 @@ def health_check():
             "error": db_status["error"],
         }
     )
-
-    # 2. Ustawiamy kod statusu HTTP oraz nagłówek odpowiedzi
     response.status_code = http_code
     response.headers["Cache-Control"] = "no-store"
-
-    # 3. Zwracamy gotowy obiekt odpowiedzi
     return response
 
 
 # ==============================================================================
-# 2. ZARZĄDZANIE PRACOWNIKAMI (LISTA, PANEL TERAPEUTY, PODGLĄD PROFILU)
+# 2. ZARZĄDZANIE PRACOWNIKAMI (LISTA, PANEL TERAPEUTY, PODGLĄD I EDYCJA PROFILU)
 # ==============================================================================
 @admin_bp.route("/staff")
 @login_required
@@ -124,7 +154,7 @@ def therapist_details(therapist_id: int):
 @login_required
 @role_required("admin")
 def therapist_profile(therapist_id: int):
-    """Podgląd profilu wybranego terapeuty dostępny dla administratora (tylko do odczytu)."""
+    """Podgląd profilu wybranego terapeuty z możliwością edycji specjalizacji przez administratora."""
     therapist = get_therapist_by_id(therapist_id)
     if therapist is None:
         flash("Nie znaleziono wybranego terapeuty.", "warning")
@@ -163,6 +193,28 @@ def therapist_profile(therapist_id: int):
         )
     ) or 0
 
+    links_by_spec_id = {
+        link.specialization_id: link for link in therapist.therapist_specializations
+    }
+
+    link_ids = [link.therapist_specialization_id for link in therapist.therapist_specializations]
+    upcoming_counts_by_link_id: dict[int, int] = {}
+    if link_ids:
+        rows = db.session.execute(
+            db.select(
+                Reservation.therapist_specialization_id,
+                db.func.count(Reservation.reservation_id),
+            )
+            .where(
+                Reservation.therapist_specialization_id.in_(link_ids),
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+                Reservation.end_at >= now,
+            )
+            .group_by(Reservation.therapist_specialization_id)
+        ).all()
+        upcoming_counts_by_link_id = {int(row[0]): int(row[1]) for row in rows}
+
     active_specializations = [
         {
             "name": link.specialization.name,
@@ -172,6 +224,30 @@ def therapist_profile(therapist_id: int):
         if link.is_active and link.specialization and link.specialization.is_active
     ]
 
+    all_specializations = []
+    for spec in get_active_specializations():
+        existing_link = links_by_spec_id.get(spec.specialization_id)
+        is_assigned = bool(existing_link and existing_link.is_active)
+        price_val = (
+            Decimal(existing_link.price)
+            if existing_link is not None
+            else _resolve_specialization_price(spec)
+        )
+        upcoming_visits = (
+            upcoming_counts_by_link_id.get(existing_link.therapist_specialization_id, 0)
+            if existing_link is not None
+            else 0
+        )
+        all_specializations.append(
+            {
+                "specialization_id": spec.specialization_id,
+                "name": spec.name,
+                "price": f"{price_val:.2f} PLN",
+                "is_assigned": is_assigned,
+                "upcoming_visits": upcoming_visits,
+            }
+        )
+
     transactions = get_therapist_wallet_transactions(therapist.therapist_id)
 
     return render_template(
@@ -180,6 +256,7 @@ def therapist_profile(therapist_id: int):
         user=therapist.user,
         wallet_balance=f"{Decimal(therapist.balance):.2f}",
         active_specializations=active_specializations,
+        all_specializations=all_specializations,
         transactions=transactions,
         stats={
             "upcoming_visits": upcoming_count,
@@ -187,6 +264,143 @@ def therapist_profile(therapist_id: int):
             "active_schedules": active_schedules_count,
         },
     )
+
+
+@admin_bp.route("/staff/<int:therapist_id>/specializations", methods=["POST"])
+@login_required
+@role_required("admin")
+def update_therapist_specializations(therapist_id: int):
+    """
+    Zapisuje nową listę aktywnych specjalizacji przypisanych do terapeuty.
+    Jeśli usunięto specjalizacje, na które zapisani są już pacjenci, wymaga potwierdzenia
+    i automatycznie odwołuje powiązane wizyty (wraz ze zwrotem środków).
+    """
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        flash("Nie znaleziono wybranego terapeuty.", "warning")
+        return redirect(url_for("admin.manage_staff"))
+
+    raw_ids = request.form.getlist("specialization_ids")
+    selected_ids: set[int] = set()
+    for token in raw_ids:
+        try:
+            selected_ids.add(int(token))
+        except ValueError:
+            continue
+
+    active_specs = get_active_specializations()
+    active_specs_by_id = {spec.specialization_id: spec for spec in active_specs}
+    valid_selected_ids = selected_ids & set(active_specs_by_id.keys())
+
+    links_to_remove = [
+        link
+        for link in therapist.therapist_specializations
+        if link.is_active and link.specialization_id not in valid_selected_ids
+    ]
+
+    now = datetime.now()
+    affected_confirmed_reservations: list[Reservation] = []
+    affected_pending_reservations: list[Reservation] = []
+
+    if links_to_remove:
+        removed_link_ids = [link.therapist_specialization_id for link in links_to_remove]
+
+        affected_confirmed_reservations = list(
+            db.session.scalars(
+                db.select(Reservation)
+                .where(
+                    Reservation.therapist_specialization_id.in_(removed_link_ids),
+                    Reservation.is_active.is_(True),
+                    Reservation.status == "CONFIRMED",
+                    Reservation.end_at >= now,
+                )
+                .order_by(Reservation.start_at.asc())
+            ).all()
+        )
+
+        affected_pending_reservations = list(
+            db.session.scalars(
+                db.select(Reservation).where(
+                    Reservation.therapist_specialization_id.in_(removed_link_ids),
+                    Reservation.is_active.is_(True),
+                    Reservation.status == "PENDING",
+                )
+            ).all()
+        )
+
+    confirm_cancel = request.form.get("confirm_cancel") == "1"
+    if affected_confirmed_reservations and not confirm_cancel:
+        affected_link_ids_with_visits = {
+            res.therapist_specialization_id for res in affected_confirmed_reservations
+        }
+        affected_spec_names = [
+            link.specialization.name
+            for link in links_to_remove
+            if link.therapist_specialization_id in affected_link_ids_with_visits
+            and link.specialization is not None
+        ]
+        flash(
+            f"Nie zapisano zmian: usunięcie specjalizacji ({', '.join(affected_spec_names)}) "
+            f"wymaga potwierdzenia odwołania {len(affected_confirmed_reservations)} zaplanowanych wizyt.",
+            "warning",
+        )
+        return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
+
+    try:
+        # 1. Anulowanie potwierdzonych wizyt (z automatycznym zwrotem środków pacjentom)
+        cancelled_count = 0
+        for res in affected_confirmed_reservations:
+            ok, msg = cancel_single_reservation(therapist.therapist_id, res.reservation_id)
+            if not ok:
+                db.session.rollback()
+                flash(
+                    f"Nie udało się odwołać wizyty #{res.reservation_id} ({msg}). Zmiany nie zostały zapisane.",
+                    "danger",
+                )
+                return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
+            cancelled_count += 1
+
+        # 2. Wygaszenie tymczasowych blokad PENDING dla usuwanych specjalizacji
+        for pending_res in affected_pending_reservations:
+            pending_res.status = "CANCELLED"
+            pending_res.is_active = False
+            pending_res.cancelled_at = now
+            pending_res.cancellation_reason = "Specjalizacja została usunięta z profilu terapeuty."
+
+        # 3. Aktualizacja aktywnych specjalizacji terapeuty
+        handled_ids: set[int] = set()
+        for link in therapist.therapist_specializations:
+            if link.specialization_id in valid_selected_ids:
+                link.is_active = True
+                handled_ids.add(link.specialization_id)
+            else:
+                link.is_active = False
+
+        for spec_id in valid_selected_ids - handled_ids:
+            spec_obj = active_specs_by_id[spec_id]
+            db.session.add(
+                TherapistSpecialization(
+                    therapist_id=therapist.therapist_id,
+                    specialization_id=spec_id,
+                    price=_resolve_specialization_price(spec_obj),
+                    is_active=True,
+                )
+            )
+
+        db.session.commit()
+
+        if cancelled_count > 0:
+            flash(
+                f"Zaktualizowano specjalizacje terapeuty oraz odwołano {cancelled_count} zaplanowanych wizyt.",
+                "success",
+            )
+        else:
+            flash("Zaktualizowano specjalizacje terapeuty.", "success")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd bazy danych podczas zapisywania specjalizacji.", "danger")
+
+    return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
 
 
 @admin_bp.route("/staff/add", methods=["GET", "POST"])

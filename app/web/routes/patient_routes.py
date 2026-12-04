@@ -315,6 +315,8 @@ def payment_page(reservation_id: int):
         specialization_name = reservation.therapist_specialization.specialization.name
 
     weekday_name = POLISH_WEEKDAYS[reservation.start_at.weekday()]
+    date_str = reservation.start_at.strftime("%d.%m.%Y")
+    time_range = f"{reservation.start_at.strftime('%H:%M')} – {reservation.end_at.strftime('%H:%M')}"
     duration_minutes = int((reservation.end_at - reservation.start_at).total_seconds() // 60)
 
     booking = {
@@ -324,9 +326,12 @@ def payment_page(reservation_id: int):
             reservation.hold_expires_at.strftime("%H:%M") if reservation.hold_expires_at else "--:--"
         ),
         "remaining_seconds": remaining_seconds,
-        "day_label": f"{weekday_name}, {reservation.start_at.strftime('%d.%m.%Y')}",
-        "date_label": reservation.start_at.strftime("%d.%m.%Y"),
-        "time_label": f"{reservation.start_at.strftime('%H:%M')} – {reservation.end_at.strftime('%H:%M')}",
+        "weekday": weekday_name,
+        "date_str": date_str,
+        "time_range": time_range,
+        "day_label": f"{weekday_name}, {date_str}",
+        "date_label": date_str,
+        "time_label": time_range,
         "duration_minutes": duration_minutes,
         "specialization_name": specialization_name,
         "therapist_name": therapist_name,
@@ -557,6 +562,8 @@ def profile():
         transactions=transactions,
         start_in_edit_mode=start_in_edit_mode,
     )
+
+
 @patient_bp.route("/therapist/<int:therapist_id>")
 @login_required
 @role_required("patient", "admin")

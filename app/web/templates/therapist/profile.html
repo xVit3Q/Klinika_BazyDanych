@@ -11,7 +11,7 @@
         <div>
             <h1>Profil terapeuty</h1>
             <p class="subtitle" style="margin-bottom: 0;">
-                Dane Twojego konta pracownika, dane kontaktowe widoczne dla pacjentów, saldo oraz historia transakcji.
+                Dane Twojego konta pracownika, telefon kontaktowy widoczny dla pacjentów, saldo oraz historia transakcji.
             </p>
         </div>
 
@@ -76,26 +76,9 @@
                        hidden>
             </div>
 
-            {# E-mail do kontaktu z pacjentami (edytowalny przez terapeutę, niezależny od loginu) #}
+            {# Login / e-mail do konta — zarządzany administracyjnie #}
             <div class="profile-field-box">
-                <label for="contactEmailInput" class="profile-field-label">E-mail kontaktowy (widoczny dla pacjentów)</label>
-                <div id="contactEmailViewText" class="profile-field-value">
-                    {{ therapist.contact_email if therapist.contact_email else 'Nie podano' }}
-                </div>
-                <input type="email"
-                       id="contactEmailInput"
-                       name="contact_email"
-                       class="form-control"
-                       maxlength="255"
-                       placeholder="np. kontakt@gabinet.pl"
-                       value="{{ therapist.contact_email or '' }}"
-                       data-original="{{ therapist.contact_email or '' }}"
-                       hidden>
-            </div>
-
-            {# Login do konta — zarządzany administracyjnie #}
-            <div class="profile-field-box">
-                <span class="profile-field-label">Login do konta (zarządzany przez administratora)</span>
+                <span class="profile-field-label">Adres e-mail / login konta (zarządzany przez administratora)</span>
                 <div class="profile-field-readonly">{{ user.email }}</div>
             </div>
 
@@ -112,7 +95,7 @@
             </div>
 
             {# Przypisane specjalizacje — zarządzane przez administratora #}
-            <div class="profile-field-box">
+            <div class="profile-field-box" style="grid-column: 1 / -1;">
                 <span class="profile-field-label">Przypisane specjalizacje (nadawane przez administratora)</span>
                 {% if active_specializations %}
                     <div class="spec-badges-list">
@@ -190,7 +173,6 @@ document.addEventListener("DOMContentLoaded", function () {
         { view: document.getElementById("firstNameViewText"), input: document.getElementById("firstNameInput") },
         { view: document.getElementById("lastNameViewText"), input: document.getElementById("lastNameInput") },
         { view: document.getElementById("phoneNumberViewText"), input: document.getElementById("phoneNumberInput") },
-        { view: document.getElementById("contactEmailViewText"), input: document.getElementById("contactEmailInput") },
     ];
 
     let isEditing = false;

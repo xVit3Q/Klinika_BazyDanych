@@ -348,12 +348,15 @@ def _get_therapist_min_slot_duration(therapist_id: int) -> int:
     return CLINIC_SCHEDULE_TABLE["default_duration_minutes"]
 
 
-def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[bool, str]:
+def cancel_single_reservation(
+    therapist_id: int,
+    reservation_id: int,
+    cancellation_reason: str | None = None,
+) -> tuple[bool, str]:
     """
     Odwołuje pojedynczą wizytę przypisaną do terapeuty, zwalnia jej termin
-    i automatycznie zwraca środki na saldo pacjenta, jeśli wizyta była opłacona.
-    Po zwolnieniu terminu weryfikuje dostępność dnia, aby w pełni zapełniony
-    (granatowy) dzień ponownie stał się dostępny i klikalny w grafiku.
+    i automatycznie zwraca środki na saldo pacjenta (oraz odejmuje je z salda terapeuty),
+    jeśli wizyta była opłacona online — niezależnie od czasu pozostałego do wizyty.
     """
     from app.web.services.payment_service import refund_reservation_if_paid
 
@@ -384,15 +387,19 @@ def cancel_single_reservation(therapist_id: int, reservation_id: int) -> tuple[b
     visit_date_str = visit_date.strftime("%d.%m.%Y")
     visit_time_str = f"{reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')}"
 
+    effective_reason = cancellation_reason or (
+        f"Wizyta z dnia {visit_date_str} ({visit_time_str}) została odwołana przez terapeutę."
+    )
+
     was_refunded, refund_amount = refund_reservation_if_paid(
         reservation=reservation,
-        cancellation_reason=f"Wizyta z dnia {visit_date_str} ({visit_time_str}) została odwołana przez terapeutę.",
+        cancellation_reason=effective_reason,
+        force_refund=True,
     )
 
     db.session.commit()
     db.session.expire_all()
 
-    # Weryfikacja, czy po odwołaniu wizyty dzień w grafiku ma teraz wolne miejsca
     now = datetime.now()
     day_start = datetime.combine(visit_date, time.min)
     day_end = datetime.combine(visit_date, time.max)

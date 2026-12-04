@@ -543,7 +543,7 @@ def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool
 
 
 # ==============================================================================
-# 4. OBSŁUGA ZWROTÓW (PACJENT >24H LUB TERAPEUTA ZAWSZE)
+# 4. OBSŁUGA ZWROTÓW (PACJENT >=24H LUB TERAPEUTA/ADMIN ZAWSZE)
 # ==============================================================================
 def refund_reservation_if_paid(
     reservation: Reservation,
@@ -552,11 +552,11 @@ def refund_reservation_if_paid(
 ) -> tuple[bool, Decimal]:
     """
     Anuluje rezerwację i obsługuje przepływ pieniędzy:
-    - Gdy force_refund=True (odwołanie przez terapeutę lub przez pacjenta >24h przed wizytą):
-      jeśli wizyta była opłacona online (PAID), zwraca środki na saldo pacjenta
-      oraz odejmuje tę samą kwotę ze salda terapeuty, zapisując obie transakcje.
-    - Gdy force_refund=False (odwołanie przez pacjenta <24h przed wizytą):
-      wizyta zostaje anulowana bez zwrotu środków.
+    - Gdy force_refund=True (odwołanie przez terapeutę/administratora zawsze
+      lub przez pacjenta >= 24h przed wizytą): jeśli wizyta była opłacona online (PAID),
+      zwraca środki na saldo pacjenta oraz odejmuje tę samą kwotę ze salda terapeuty.
+    - Gdy force_refund=False (odwołanie przez pacjenta < 24h przed wizytą):
+      wizyta zostaje anulowana bez zwrotu środków i bez obciążania terapeuty.
     """
     now = datetime.now()
     reservation.status = "CANCELLED"
@@ -616,7 +616,7 @@ def refund_reservation_if_paid(
         return False, Decimal("0.00")
 
     refund_amount = Decimal(paid_payment.amount)
-    pat_before = Decimal(patient.balance)
+    pat_before = Decimal(patient.balance or Decimal("0.00"))
     pat_after = pat_before + refund_amount
     patient.balance = pat_after
 
@@ -646,7 +646,7 @@ def refund_reservation_if_paid(
         )
     )
 
-    # Odjęcie środków z konta terapeuty, jeśli wcześniej otrzymał wpłatę za tę wizytę
+    # Odjęcie środków z konta terapeuty niezależnie od czasu pozostałego do wizyty
     therapist_received_income = db.session.scalars(
         db.select(WalletTransaction).where(
             WalletTransaction.reservation_id == reservation.reservation_id,
@@ -655,7 +655,7 @@ def refund_reservation_if_paid(
     ).first()
 
     if therapist is not None and therapist_received_income is not None:
-        th_before = Decimal(therapist.balance)
+        th_before = Decimal(therapist.balance or Decimal("0.00"))
         th_after = th_before - refund_amount
         therapist.balance = th_after
 
