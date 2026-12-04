@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 import re
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -10,6 +10,10 @@ from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
 from app.database import db
 from app.web import role_required
 from app.web.forms.admin_forms import ManageScheduleForm
+from app.web.services.booking_service import (
+    get_reschedule_calendar_payload,
+    reschedule_confirmed_reservation,
+)
 from app.web.services.holiday_service import get_day_off_entry
 from app.web.services.payment_service import (
     ensure_therapist_wallet_ready,
@@ -298,14 +302,13 @@ def cancel_reservation_route(reservation_id: int):
 
     return redirect(url_for("therapist.dashboard", tab="visits"))
 
+
 @therapist_bp.route("/reservations/<int:reservation_id>/reschedule-calendar", methods=["GET"])
 @login_required
 @role_required("therapist")
 def reschedule_calendar_data(reservation_id: int):
     """Zwraca dane kalendarza dostępnych terminów dla okna przełożenia wizyty przez terapeutę."""
-    from app.web.services.booking_service import get_reschedule_calendar_payload
-
-    therapist = current_user.therapist
+    therapist = _get_logged_in_therapist()
     if therapist is None:
         return jsonify({"ok": False, "message": "Brak aktywnego profilu terapeuty."}), 401
 
@@ -326,9 +329,7 @@ def reschedule_calendar_data(reservation_id: int):
 @role_required("therapist")
 def reschedule_reservation_route(reservation_id: int):
     """Przekłada potwierdzoną wizytę pacjenta w panelu terapeuty."""
-    from app.web.services.booking_service import reschedule_confirmed_reservation
-
-    therapist = current_user.therapist
+    therapist = _get_logged_in_therapist()
     if therapist is None:
         return redirect(url_for("auth.login"))
 
@@ -348,6 +349,7 @@ def reschedule_reservation_route(reservation_id: int):
         flash("Wystąpił błąd bazy danych podczas przekładania wizyty.", "danger")
 
     return redirect(url_for("therapist.dashboard", tab="visits"))
+
 
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required
