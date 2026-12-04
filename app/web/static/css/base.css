@@ -1,0 +1,316 @@
+* {
+    box-sizing: border-box;
+    margin: 0;
+    padding: 0;
+}
+
+[hidden] {
+    display: none !important;
+}
+
+body {
+    font-family: "Segoe UI", Tahoma, Geneva, Verdana, sans-serif;
+    background-color: var(--bg);
+    color: var(--text);
+    line-height: 1.6;
+}
+
+.app-content {
+    width: 100%;
+}
+
+body.has-sidebar .app-content {
+    padding-left: var(--sidebar-collapsed);
+}
+
+.container,
+main.container,
+.main-content .container,
+.page-container {
+    width: var(--page-content-width) !important;
+    max-width: var(--page-content-width) !important;
+    margin-left: auto !important;
+    margin-right: auto !important;
+    padding: 0 1rem;
+}
+
+.container-wide {
+    max-width: var(--patient-cal-max-width, 1240px);
+}
+
+/* Karty, nagłówki i zakładki */
+.card {
+    background: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    padding: 1.5rem;
+    margin-bottom: 1.5rem;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+}
+
+.form-card {
+    max-width: 460px;
+    margin: 0 auto;
+}
+
+.section-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+}
+
+h1, h2, h3 {
+    color: var(--primary);
+    margin-bottom: 0.5rem;
+}
+
+.table-title-center {
+    text-align: center;
+    margin-bottom: 1rem;
+}
+
+.subtitle {
+    color: var(--muted);
+    margin-bottom: 1.25rem;
+}
+
+.text-muted {
+    color: var(--muted);
+    font-style: italic;
+}
+
+.text-success {
+    color: var(--success-text);
+    font-weight: 500;
+}
+
+.text-warning {
+    color: var(--warning-text);
+    font-weight: 500;
+}
+
+.therapist-link {
+    color: var(--primary);
+    font-weight: 700;
+    text-decoration: none;
+}
+
+.therapist-link:hover {
+    text-decoration: underline;
+}
+
+.tabs-bar {
+    display: flex;
+    gap: 0.5rem;
+    margin-top: 1.25rem;
+    border-bottom: 2px solid var(--border);
+}
+
+.tab-link {
+    padding: 0.65rem 1.2rem;
+    text-decoration: none;
+    color: var(--muted);
+    font-weight: 600;
+    border-bottom: 3px solid transparent;
+    margin-bottom: -2px;
+}
+
+.tab-link:hover {
+    color: var(--primary);
+}
+
+.tab-active {
+    color: var(--primary);
+    border-bottom-color: var(--primary);
+}
+
+.empty-visits-box {
+    text-align: center;
+    padding: 2rem 1rem;
+    background-color: #f9fafb;
+    border: 1px dashed var(--border);
+    border-radius: 6px;
+}
+
+.empty-visits-text {
+    color: var(--muted);
+    font-size: 1.05rem;
+    margin-bottom: 1rem;
+}
+
+/* Siatki statusów, tabele, odznaki i alerty */
+.two-cols {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+    gap: 0.75rem;
+}
+
+.status-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(280px, 1fr));
+    gap: 1rem;
+}
+
+.status-box {
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 1rem;
+    background: #f9fafb;
+}
+
+.status-box ul {
+    list-style: none;
+    margin-top: 0.5rem;
+}
+
+.status-box li {
+    margin-bottom: 0.35rem;
+}
+
+.badge {
+    display: inline-block;
+    padding: 0.25rem 0.6rem;
+    border-radius: 4px;
+    font-size: 0.85rem;
+    font-weight: 600;
+    margin-bottom: 0.5rem;
+}
+
+.badge-success {
+    background: var(--success-bg);
+    color: var(--success-text);
+}
+
+.badge-danger {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+}
+
+.badge-info {
+    background-color: #dbeafe;
+    color: #1e40af;
+}
+
+.error-detail {
+    color: var(--danger-text);
+    font-family: Consolas, monospace;
+    font-size: 0.85rem;
+    background: #fff5f5;
+    padding: 0.5rem;
+    border-radius: 4px;
+    border: 1px solid #fecaca;
+}
+
+.data-table {
+    width: 100%;
+    border-collapse: collapse;
+    margin-top: 0.75rem;
+}
+
+.data-table th,
+.data-table td {
+    text-align: left;
+    padding: 0.7rem 0.9rem;
+    border-bottom: 1px solid var(--border);
+}
+
+.data-table th {
+    background-color: #f3f4f6;
+    color: var(--primary);
+}
+
+.table-empty-cell {
+    text-align: center !important;
+    color: var(--muted);
+    padding: 1.5rem !important;
+}
+
+/* Formularze */
+.form-group {
+    margin-bottom: 1rem;
+}
+
+.form-group label {
+    display: block;
+    font-weight: 600;
+    margin-bottom: 0.35rem;
+}
+
+.form-control {
+    width: 100%;
+    padding: 0.55rem 0.75rem;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 1rem;
+}
+
+.checkbox-box {
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    padding: 0.65rem 0.85rem;
+    background-color: #f9fafb;
+}
+
+.checkbox-list {
+    list-style: none;
+}
+
+.checkbox-list li {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    margin-bottom: 0.4rem;
+}
+
+.checkbox-list li:last-child {
+    margin-bottom: 0;
+}
+
+.checkbox-list label {
+    font-weight: 400;
+    margin-bottom: 0;
+    cursor: pointer;
+}
+
+.divider {
+    border: none;
+    border-top: 1px solid var(--border);
+    margin: 1.25rem 0;
+}
+
+.field-error {
+    color: var(--danger-text);
+    font-size: 0.85rem;
+    display: block;
+    margin-top: 0.25rem;
+}
+
+.flash-container,
+.alerts {
+    margin-bottom: 1rem;
+}
+
+.alert {
+    padding: 0.75rem 1rem;
+    border-radius: 6px;
+    margin-bottom: 0.5rem;
+    font-weight: 500;
+}
+
+.alert-success {
+    background: var(--success-bg);
+    color: var(--success-text);
+}
+
+.alert-danger {
+    background: var(--danger-bg);
+    color: var(--danger-text);
+}
+
+.alert-warning,
+.alert-info {
+    background: var(--warning-bg);
+    color: var(--warning-text);
+}

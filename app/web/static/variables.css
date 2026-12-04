@@ -1,0 +1,40 @@
+:root {
+    --page-content-width: 85%;
+
+    /* ============================================================================
+       ZMIENNE ROZMIARU OKNA PRZEŁOŻENIA WIZYTY (ŁATWA REGULACJA WIELKOŚCI POP-UP)
+       ============================================================================ */
+    --reschedule-modal-width: 720px;        /* Szerokość okienka pop-up z kalendarzem */
+    --reschedule-modal-max-height: 90vh;    /* Maksymalna wysokość okienka pop-up */
+    --reschedule-cal-cell-height: 56px;     /* Wysokość pojedynczego kafelka dnia w okienku */
+    --reschedule-cal-day-font: 0.95rem;     /* Rozmiar czcionki numeru dnia */
+    --reschedule-cal-status-font: 0.68rem;  /* Rozmiar czcionki opisu statusu dnia */
+
+    /* ============================================================================
+       KOLORY I UKŁAD APLIKACJI
+       ============================================================================ */
+    --primary: #174a78;
+    --primary-hover: #103556;
+    --bg: #f4f7fa;
+    --card-bg: #ffffff;
+    --text: #1f2937;
+    --muted: #6b7280;
+    --border: #d1d5db;
+    --success-bg: #dcfce7;
+    --success-text: #166534;
+    --danger-bg: #fee2e2;
+    --danger-text: #991b1b;
+    --danger-btn: #dc2626;
+    --danger-btn-hover: #b91c1c;
+    --warning-bg: #fef3c7;
+    --warning-text: #92400e;
+    --navbar-height: 60px;
+    --sidebar-collapsed: 60px;
+    --sidebar-expanded: 250px;
+}
+
+@media (max-width: 900px) {
+    :root {
+        --page-content-width: 95%;
+    }
+}

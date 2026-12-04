@@ -29,7 +29,9 @@ from app.web.services.booking_service import (
     cancel_patient_confirmed_visit,
     create_pending_reservation_hold,
     get_patient_dashboard_data,
+    get_reschedule_calendar_payload,
     get_therapists_for_specialization,
+    reschedule_confirmed_reservation,
 )
 from app.web.services.payment_service import (
     create_payment_verification_code,
@@ -436,7 +438,7 @@ def process_payment(reservation_id: int):
 
 
 # ==============================================================================
-# 5. REZYGNACJA Z TYMCZASOWEJ BLOKADY ORAZ ODWOŁYWANIE POTWIERDZONEJ WIZYTY
+# 5. REZYGNACJA Z BLOKADY, ODWOŁANIE ORAZ PRZEŁOŻENIE POTWIERDZONEJ WIZYTY
 # ==============================================================================
 @patient_bp.route("/reservations/<int:reservation_id>/cancel-hold", methods=["POST"])
 @login_required
@@ -484,6 +486,58 @@ def cancel_confirmed_visit(reservation_id: int):
     except SQLAlchemyError:
         db.session.rollback()
         flash("Wystąpił błąd bazy danych podczas odwoływania wizyty.", "danger")
+
+    return redirect(url_for("patient.dashboard"))
+
+
+@patient_bp.route("/reservations/<int:reservation_id>/reschedule-calendar", methods=["GET"])
+@login_required
+@role_required("patient", "admin")
+def reschedule_calendar_data(reservation_id: int):
+    """Zwraca dane kalendarza dostępnych terminów dla okna przełożenia wizyty pacjenta."""
+    patient = _resolve_patient_for_view()
+    if patient is None:
+        return jsonify({"ok": False, "message": "Brak aktywnego profilu pacjenta."}), 401
+
+    year = request.args.get("year", type=int)
+    month = request.args.get("month", type=int)
+
+    ok, payload = get_reschedule_calendar_payload(
+        reservation_id=reservation_id,
+        year=year,
+        month=month,
+        patient_id=patient.patient_id,
+    )
+    return jsonify({"ok": ok, **payload}), (200 if ok else 400)
+
+
+@patient_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["POST"])
+@login_required
+@role_required("patient", "admin")
+def reschedule_confirmed_visit(reservation_id: int):
+    """Przekłada potwierdzoną wizytę pacjenta na wybrany w kalendarzu termin."""
+    readonly_resp = _guard_admin_readonly("patient.dashboard")
+    if readonly_resp is not None:
+        return readonly_resp
+
+    patient = _resolve_patient_for_view()
+    if patient is None:
+        return redirect(url_for("auth.login"))
+
+    work_date_str = request.form.get("work_date", "").strip()
+    start_time_str = request.form.get("start_time", "").strip()
+
+    try:
+        ok, msg = reschedule_confirmed_reservation(
+            reservation_id=reservation_id,
+            new_work_date_str=work_date_str,
+            new_start_time_str=start_time_str,
+            patient_id=patient.patient_id,
+        )
+        flash(msg, "success" if ok else "danger")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd bazy danych podczas przekładania wizyty.", "danger")
 
     return redirect(url_for("patient.dashboard"))
 

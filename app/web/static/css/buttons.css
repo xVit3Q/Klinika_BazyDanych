@@ -1,0 +1,101 @@
+.btn-primary {
+    width: 100%;
+    background-color: var(--primary);
+    color: #ffffff;
+    border: none;
+    padding: 0.65rem 1rem;
+    border-radius: 5px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.btn-primary:hover:not(:disabled) {
+    background-color: var(--primary-hover);
+}
+
+.btn-inline {
+    width: auto;
+    display: inline-block;
+}
+
+.btn-secondary {
+    background-color: #ffffff;
+    color: var(--primary);
+    border: 1px solid var(--primary);
+    padding: 0.6rem 1rem;
+    border-radius: 5px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.btn-secondary:hover:not(:disabled) {
+    background-color: #eef4fa;
+}
+
+.btn-link {
+    display: block;
+    width: 100%;
+    text-align: center;
+    text-decoration: none;
+}
+
+.btn-danger {
+    background-color: var(--danger-btn);
+    color: #ffffff;
+    border: none;
+    padding: 0.65rem 1rem;
+    border-radius: 5px;
+    font-size: 1rem;
+    font-weight: 600;
+    cursor: pointer;
+    text-decoration: none;
+}
+
+.btn-danger:hover {
+    background-color: var(--danger-btn-hover);
+}
+
+/* Małe przyciski w tabelach — identyczna wysokość i krój dla niebieskiego i czerwonego */
+.btn-sm {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: auto;
+    padding: 0.35rem 0.65rem;
+    font-size: 0.85rem;
+    line-height: 1.25;
+    border-radius: 4px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.action-buttons {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: wrap;
+}
+
+/* Kontener gwarantujący ustawienie przycisków obok siebie w jednej linii (koło siebie) */
+.action-buttons-nowrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.5rem;
+    flex-wrap: nowrap;
+    white-space: nowrap;
+}
+
+.action-buttons-nowrap form {
+    margin: 0;
+    display: inline-flex;
+}
+
+.button-stack {
+    display: flex;
+    flex-direction: column;
+    gap: 0.75rem;
+}

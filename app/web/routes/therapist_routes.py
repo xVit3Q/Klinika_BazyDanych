@@ -298,6 +298,56 @@ def cancel_reservation_route(reservation_id: int):
 
     return redirect(url_for("therapist.dashboard", tab="visits"))
 
+@therapist_bp.route("/reservations/<int:reservation_id>/reschedule-calendar", methods=["GET"])
+@login_required
+@role_required("therapist")
+def reschedule_calendar_data(reservation_id: int):
+    """Zwraca dane kalendarza dostępnych terminów dla okna przełożenia wizyty przez terapeutę."""
+    from app.web.services.booking_service import get_reschedule_calendar_payload
+
+    therapist = current_user.therapist
+    if therapist is None:
+        return jsonify({"ok": False, "message": "Brak aktywnego profilu terapeuty."}), 401
+
+    year = request.args.get("year", type=int)
+    month = request.args.get("month", type=int)
+
+    ok, payload = get_reschedule_calendar_payload(
+        reservation_id=reservation_id,
+        year=year,
+        month=month,
+        therapist_id=therapist.therapist_id,
+    )
+    return jsonify({"ok": ok, **payload}), (200 if ok else 400)
+
+
+@therapist_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["POST"])
+@login_required
+@role_required("therapist")
+def reschedule_reservation_route(reservation_id: int):
+    """Przekłada potwierdzoną wizytę pacjenta w panelu terapeuty."""
+    from app.web.services.booking_service import reschedule_confirmed_reservation
+
+    therapist = current_user.therapist
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    work_date_str = request.form.get("work_date", "").strip()
+    start_time_str = request.form.get("start_time", "").strip()
+
+    try:
+        ok, msg = reschedule_confirmed_reservation(
+            reservation_id=reservation_id,
+            new_work_date_str=work_date_str,
+            new_start_time_str=start_time_str,
+            therapist_id=therapist.therapist_id,
+        )
+        flash(msg, "success" if ok else "danger")
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd bazy danych podczas przekładania wizyty.", "danger")
+
+    return redirect(url_for("therapist.dashboard", tab="visits"))
 
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required

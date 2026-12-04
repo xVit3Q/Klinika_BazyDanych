@@ -1,0 +1,331 @@
+
+/* ============================================================================
+   STRONA GŁÓWNA KLINIKI (INDEX.HTML)
+   ============================================================================ */
+html {
+    scroll-behavior: smooth;
+}
+
+.home-hero {
+    display: grid;
+    grid-template-columns: 1.15fr 0.85fr;
+    align-items: center;
+    gap: 2.25rem;
+    padding: 1rem 0 2.5rem 0;
+}
+
+.home-hero.home-hero-no-img {
+    grid-template-columns: 1fr;
+}
+
+.home-eyebrow {
+    display: inline-block;
+    background-color: #e6f0f8;
+    color: var(--primary);
+    font-size: 0.82rem;
+    font-weight: 700;
+    padding: 0.25rem 0.75rem;
+    border-radius: 999px;
+    margin-bottom: 0.85rem;
+}
+
+.home-hero-title {
+    font-size: clamp(1.9rem, 3.1vw, 2.65rem);
+    line-height: 1.18;
+    color: #111827;
+    margin-bottom: 0.9rem;
+}
+
+.home-hero-accent {
+    display: block;
+    color: var(--primary);
+    margin-top: 0.2rem;
+}
+
+.home-hero-lead {
+    font-size: 1.05rem;
+    color: #4b5563;
+    max-width: 620px;
+    margin-bottom: 1.25rem;
+}
+
+.home-benefits-list {
+    list-style: none;
+    display: flex;
+    flex-direction: column;
+    gap: 0.6rem;
+    margin-bottom: 1.65rem;
+}
+
+.home-benefits-list li {
+    display: flex;
+    align-items: center;
+    gap: 0.6rem;
+    color: #1f2937;
+    font-weight: 500;
+    font-size: 0.96rem;
+}
+
+.home-benefits-list svg {
+    color: var(--primary);
+    flex-shrink: 0;
+}
+
+.home-hero-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.85rem;
+}
+
+.home-cta-btn {
+    padding: 0.72rem 1.45rem;
+    border-radius: 8px;
+    font-size: 0.98rem;
+}
+
+.home-hero-visual {
+    display: flex;
+    justify-content: center;
+}
+
+.home-hero-img {
+    width: 100%;
+    max-width: 470px;
+    height: auto;
+    border-radius: 16px;
+    object-fit: contain;
+}
+
+.home-section {
+    margin-bottom: 2.75rem;
+    scroll-margin-top: 84px;
+}
+
+.home-section-title {
+    font-size: 1.45rem;
+    color: #111827;
+    margin-bottom: 1.15rem;
+}
+
+.home-steps-grid {
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 1.15rem;
+}
+
+.home-step-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 1.4rem;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.04);
+}
+
+.home-step-icons {
+    display: flex;
+    align-items: center;
+    gap: 0.55rem;
+    color: var(--primary);
+    margin-bottom: 0.85rem;
+}
+
+.home-step-card h3 {
+    font-size: 1.05rem;
+    color: #111827;
+    margin-bottom: 0.45rem;
+}
+
+.home-step-card p {
+    font-size: 0.92rem;
+    color: #4b5563;
+    line-height: 1.55;
+}
+
+.home-specs-layout {
+    display: grid;
+    grid-template-columns: 240px 1fr;
+    gap: 1.5rem;
+    align-items: start;
+}
+
+.home-specs-intro h2 {
+    font-size: 1.55rem;
+    line-height: 1.22;
+    color: #111827;
+    margin-bottom: 0.65rem;
+}
+
+.home-specs-intro p {
+    font-size: 0.92rem;
+    color: #4b5563;
+}
+
+.home-specs-cards {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(230px, 1fr));
+    gap: 1rem;
+}
+
+.home-spec-card {
+    border-radius: 12px;
+    padding: 1.35rem;
+    color: #ffffff;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 185px;
+    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.08);
+    transition: transform 0.16s ease, box-shadow 0.16s ease;
+}
+
+.home-spec-card:hover {
+    transform: translateY(-2px);
+    box-shadow: 0 8px 20px rgba(15, 23, 42, 0.14);
+}
+
+.spec-theme-navy {
+    background-color: #174a78;
+}
+
+.spec-theme-teal {
+    background-color: #247ba0;
+}
+
+.spec-theme-green {
+    background-color: #2d8a68;
+}
+
+.spec-theme-slate {
+    background-color: #1e3a5f;
+}
+
+.home-spec-card h3 {
+    color: #ffffff;
+    font-size: 1.12rem;
+    margin-bottom: 0.25rem;
+}
+
+.home-spec-meta {
+    font-size: 0.9rem;
+    font-weight: 700;
+    color: rgba(255, 255, 255, 0.94);
+    margin-bottom: 0.5rem;
+}
+
+.home-spec-desc {
+    font-size: 0.85rem;
+    color: rgba(255, 255, 255, 0.85);
+    line-height: 1.45;
+    margin-bottom: 1.15rem;
+}
+
+.home-spec-btn {
+    display: inline-block;
+    text-align: center;
+    background-color: #ffffff;
+    color: #111827;
+    font-weight: 700;
+    font-size: 0.88rem;
+    padding: 0.5rem 0.9rem;
+    border-radius: 7px;
+    text-decoration: none;
+    transition: background-color 0.15s ease;
+}
+
+.home-spec-btn:hover {
+    background-color: #f1f5f9;
+}
+
+.home-therapists-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+    gap: 1rem;
+}
+
+.home-therapist-card {
+    background-color: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 1.2rem;
+    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+}
+
+.home-therapist-top {
+    display: flex;
+    align-items: center;
+    gap: 0.85rem;
+    margin-bottom: 0.85rem;
+}
+
+.home-avatar-circle {
+    width: 44px;
+    height: 44px;
+    border-radius: 50%;
+    background-color: var(--primary);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 0.95rem;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+}
+
+.home-therapist-top h3 {
+    font-size: 1.02rem;
+    margin-bottom: 0.1rem;
+}
+
+.home-license-tag {
+    font-size: 0.8rem;
+    color: var(--muted);
+}
+
+.home-footer {
+    margin-top: 2rem;
+    padding: 1.35rem 0 2rem 0;
+    border-top: 1px solid var(--border);
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 1rem;
+    font-size: 0.9rem;
+    color: var(--muted);
+}
+
+.home-footer strong {
+    color: var(--primary);
+}
+
+.home-footer-links {
+    display: flex;
+    gap: 1.25rem;
+}
+
+.home-footer-links a {
+    color: var(--primary);
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.home-footer-links a:hover {
+    text-decoration: underline;
+}
+
+@media (max-width: 920px) {
+    .home-hero,
+    .home-steps-grid,
+    .home-specs-layout,
+    .home-specs-cards {
+        grid-template-columns: 1fr;
+    }
+
+    .home-hero-visual {
+        order: -1;
+    }
+
+    .home-hero-img {
+        max-width: 340px;
+    }
+}
