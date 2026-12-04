@@ -1,6 +1,6 @@
 from decimal import Decimal
 
-from flask import Flask, redirect, url_for
+from flask import Flask, render_template
 from flask_login import current_user
 
 from config import Config
@@ -34,17 +34,12 @@ def create_app(initialize_db_on_startup: bool = True) -> Flask:
     app.register_blueprint(patient_bp)
     app.register_blueprint(therapist_bp)
 
-    # 4. Strona główna (/) — przekierowanie do logowania lub aktywnego panelu
+    # 4. Strona główna
     @app.route("/")
     def root_index():
-        if current_user.is_authenticated:
-            if current_user.is_admin:
-                return redirect(url_for("admin.dashboard"))
-            if current_user.is_therapist:
-                return redirect(url_for("therapist.dashboard"))
-            if current_user.is_patient:
-                return redirect(url_for("patient.dashboard"))
-        return redirect(url_for("auth.login"))
+        from .web.routes.main_routes import get_home_context
+
+        return render_template("index.html", **get_home_context())
 
     # 5. Globalny wstrzykiwacz salda do górnego paska nawigacji (base.html)
     @app.context_processor
