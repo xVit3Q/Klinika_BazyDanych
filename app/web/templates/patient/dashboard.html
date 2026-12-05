@@ -194,56 +194,6 @@
     {% endif %}
 </section>
 
-{% if cancelled_by_clinic %}
-<section class="card">
-    <h2>Ostatnie odwołane wizyty</h2>
-    <p class="subtitle">
-        Informacje o anulowanych rezerwacjach i ewentualnym zwrocie środków na konto.
-    </p>
-
-    <table class="data-table">
-        <thead>
-            <tr>
-                <th>Pierwotny termin</th>
-                <th>Specjalizacja</th>
-                <th>Terapeuta</th>
-                <th>Informacja</th>
-                <th>Rozliczenie</th>
-            </tr>
-        </thead>
-        <tbody>
-            {% for item in cancelled_by_clinic %}
-                <tr>
-                    <td>{{ item.day_label }}, {{ item.time_label }}</td>
-                    <td>{{ item.specialization_name }}</td>
-                    <td>
-                        {% if item.therapist_is_active %}
-                            <a href="{{ url_for('patient.therapist_public_profile', therapist_id=item.therapist_id, from='dashboard') }}"
-                               class="therapist-link"
-                               title="Zobacz profil i dane kontaktowe terapeuty">
-                                {{ item.therapist_name }}
-                            </a>
-                        {% else %}
-                            {{ item.therapist_name }}
-                        {% endif %}
-                    </td>
-                    <td>{{ item.reason }}</td>
-                    <td>
-                        {% if item.was_refunded %}
-                            <span class="badge badge-success" style="margin-bottom: 0;">
-                                Zwrócono {{ item.refund_amount_formatted }}
-                            </span>
-                        {% else %}
-                            <span class="text-muted">Brak zwrotu</span>
-                        {% endif %}
-                    </td>
-                </tr>
-            {% endfor %}
-        </tbody>
-    </table>
-</section>
-{% endif %}
-
 {# OKNO POTWIERDZENIA ODWOŁANIA WIZYTY PRZEZ PACJENTA #}
 <div id="cancelVisitModalOverlay" class="modal-overlay" hidden>
     <div class="modal-box modal-box-wide" role="dialog" aria-modal="true" aria-labelledby="cancelModalTitle">

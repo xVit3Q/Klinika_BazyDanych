@@ -1760,3 +1760,51 @@ h1, h2, h3 {
     outline: 2px solid #1d5fa3;
     outline-offset: 2px;
 }
+/* ============================================================================
+   IKONA DZWONECZKA POWIADOMIEŃ NA PASKU GÓRNYM I TABELA AKTUALNOŚCI
+   ============================================================================ */
+.nav-bell-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    text-decoration: none;
+    transition: background-color 0.15s ease, transform 0.15s ease;
+    vertical-align: middle;
+}
+
+.nav-bell-btn:hover {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+    transform: translateY(-1px);
+}
+
+.nav-bell-badge {
+    position: absolute;
+    top: -4px;
+    right: -5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: #dc2626;
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 0 0 2px #0f3d5e;
+}
+
+.row-unread-notification {
+    background-color: #f0f7ff;
+}
+
+.row-unread-notification td:first-child {
+    border-left: 3px solid #0284c7;
+}

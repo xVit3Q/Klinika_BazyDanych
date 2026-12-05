@@ -24,6 +24,7 @@ from app.web.services.booking_service import (
     reschedule_confirmed_reservation,
 )
 from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
+from app.web.services.notification_service import create_notification
 from app.web.services.payment_service import refund_reservation_if_paid
 from app.web.services.schedule_service import (
     POLISH_MONTHS,
@@ -703,6 +704,27 @@ def cancel_reservation_route(reservation_id: int):
                 cancellation_reason=reason,
                 force_refund=True,
             )
+            spec_name = (
+                reservation.therapist_specialization.specialization.name
+                if reservation.therapist_specialization
+                and reservation.therapist_specialization.specialization
+                else "Konsultacja"
+            )
+            refund_note = (
+                f" Na Twoje wirtualne konto zwrócono {refund_amount:.2f} PLN."
+                if was_refunded
+                else ""
+            )
+            if reservation.patient and reservation.patient.user_id:
+                create_notification(
+                    user_id=reservation.patient.user_id,
+                    category="CANCELLED",
+                    title=f"Wizyta odwołana przez terapeutę ({spec_name})",
+                    message=(
+                        f"Wizyta w dniu {visit_label} u specjalisty {therapist.user.full_name} "
+                        f"została odwołana.{refund_note}"
+                    ),
+                )
             db.session.commit()
 
             if was_refunded:
@@ -805,11 +827,27 @@ def cancel_day_route():
                     f"Odwołano cały dzień pracy terapeuty ({therapist.user.full_name}) "
                     f"w dniu {target_date.strftime('%d.%m.%Y')}."
                 )
-                refund_reservation_if_paid(
+                was_refunded, refund_amount = refund_reservation_if_paid(
                     reservation=res,
                     cancellation_reason=reason,
                     force_refund=True,
                 )
+                if res.patient and res.patient.user_id:
+                    visit_time = f"{res.start_at.strftime('%H:%M')}–{res.end_at.strftime('%H:%M')}"
+                    refund_note = (
+                        f" Na saldo zwrócono {refund_amount:.2f} PLN."
+                        if was_refunded
+                        else ""
+                    )
+                    create_notification(
+                        user_id=res.patient.user_id,
+                        category="CANCELLED",
+                        title="Odwołany dzień pracy terapeuty",
+                        message=(
+                            f"Twoja wizyta w dniu {target_date.strftime('%d.%m.%Y')} ({visit_time}) "
+                            f"u specjalisty {therapist.user.full_name} została odwołana.{refund_note}"
+                        ),
+                    )
             cancelled_count += 1
 
         for sch in schedules:

@@ -359,3 +359,24 @@ class DayOff(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
     therapist = db.relationship("Therapist", backref=db.backref("days_off", lazy="dynamic"))
+
+class Notification(db.Model):
+    """Powiadomienia o zmianach w wizytach, odwołaniach, zwrotach oraz wygasłych rezerwacjach."""
+
+    __tablename__ = "notifications"
+
+    notification_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
+    user_id = db.Column(
+        db.Integer,
+        db.ForeignKey("users.user_id", ondelete="CASCADE"),
+        nullable=False,
+        index=True,
+    )
+    # Kategorie: CANCELLED, RESCHEDULED, NEW_BOOKING, REFUND, EXPIRED, INFO
+    category = db.Column(db.String(32), nullable=False, default="INFO")
+    title = db.Column(db.String(160), nullable=False)
+    message = db.Column(db.Text, nullable=False)
+    is_read = db.Column(db.Boolean, nullable=False, default=False, index=True)
+    created_at = db.Column(db.DateTime, nullable=False, default=datetime.now, index=True)
+
+    user = db.relationship("User", backref=db.backref("notifications", lazy="dynamic"))

@@ -32,6 +32,7 @@ from app.web.services.booking_service import (
     get_therapists_for_specialization,
     reschedule_confirmed_reservation,
 )
+from app.web.services.notification_service import create_notification
 from app.web.services.payment_service import (
     create_payment_verification_code,
     ensure_patient_wallet_ready,
@@ -79,8 +80,67 @@ def _guard_admin_readonly(redirect_endpoint: str, **redirect_kwargs):
     return None
 
 
+def _notify_therapist_about_new_booking(patient: Patient, reservation_id: int) -> None:
+    """Wysyła powiadomienie do terapeuty po potwierdzeniu nowej wizyty przez pacjenta."""
+    try:
+        res = (
+            db.session.scalars(
+                db.select(Reservation)
+                .where(Reservation.reservation_id == reservation_id)
+                .options(
+                    joinedload(Reservation.therapist_specialization).joinedload(
+                        TherapistSpecialization.specialization
+                    ),
+                    joinedload(Reservation.therapist_specialization).joinedload(
+                        TherapistSpecialization.therapist
+                    ),
+                    joinedload(Reservation.payments),
+                )
+            )
+            .unique()
+            .first()
+        )
+        if res is None or res.status != "CONFIRMED" or not res.therapist_specialization:
+            return
+
+        therapist = res.therapist_specialization.therapist
+        specialization = res.therapist_specialization.specialization
+        if not therapist or not therapist.user_id:
+            return
+
+        paid_online = any(p.status == "PAID" for p in res.payments)
+        payment_note = (
+            f"opłacono online ({Decimal(res.price_at_booking):.2f} PLN)"
+            if paid_online
+            else "płatność na miejscu w gabinecie"
+        )
+        visit_label = (
+            f"{res.start_at.strftime('%d.%m.%Y')} "
+            f"({res.start_at.strftime('%H:%M')}–{res.end_at.strftime('%H:%M')})"
+        )
+        patient_name = (
+            patient.user.full_name
+            if patient.user
+            else f"Pacjent #{patient.patient_id}"
+        )
+        spec_name = specialization.name if specialization else "Konsultacja"
+
+        create_notification(
+            user_id=therapist.user_id,
+            category="NEW_BOOKING",
+            title=f"Nowa wizyta: {spec_name}",
+            message=(
+                f"Pacjent {patient_name} umówił wizytę w dniu {visit_label} "
+                f"({payment_note})."
+            ),
+            commit=True,
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+
+
 # ==============================================================================
-# 1. GŁÓWNY PANEL PACJENTA (NADCHODZĄCE WIZYTY, BLOKADY 15 MIN, ODWOŁANE)
+# 1. GŁÓWNY PANEL PACJENTA (NADCHODZĄCE WIZYTY, BLOKADY 15 MIN)
 # ==============================================================================
 @patient_bp.route("/")
 @login_required
@@ -417,6 +477,9 @@ def process_payment(reservation_id: int):
             payment_id=payment_id,
             submitted_code=submitted_code,
         )
+        if ok:
+            _notify_therapist_about_new_booking(patient, reservation_id)
+
         if request.is_json:
             return jsonify(
                 {

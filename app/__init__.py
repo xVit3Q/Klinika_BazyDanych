@@ -6,6 +6,7 @@ from flask_login import current_user
 from config import Config
 from .database import db
 from .web import login_manager
+from app.web.services.notification_service import get_unread_notifications_count
 
 
 def create_app(initialize_db_on_startup: bool = True) -> Flask:
@@ -85,5 +86,17 @@ def create_app(initialize_db_on_startup: bool = True) -> Flask:
                     "(sprawdź połączenie z MySQL i plik .env): %s",
                     exc,
                 )
-
+    @app.context_processor
+    def inject_notifications_counter():
+        if (
+            current_user.is_authenticated
+            and not current_user.is_admin
+            and (current_user.is_patient or current_user.is_therapist)
+        ):
+            try:
+                count = get_unread_notifications_count(int(current_user.get_id()))
+            except Exception:
+                count = 0
+            return {"unread_notifications_count": count}
+        return {"unread_notifications_count": 0}
     return app

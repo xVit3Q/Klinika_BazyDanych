@@ -235,3 +235,91 @@ def update_own_password():
     session.pop("pwd_verified_at", None)
 
     return jsonify({"ok": True, "message": "Hasło zostało pomyślnie zmienione."}), 200
+
+from app.web.services.notification_service import (
+    get_unread_notifications_count,
+    get_user_notifications,
+    mark_all_notifications_as_read,
+    mark_notification_as_read,
+)
+
+CATEGORY_LABELS = {
+    "CANCELLED": ("Odwołana wizyta", "danger"),
+    "RESCHEDULED": ("Zmiana terminu", "warning"),
+    "NEW_BOOKING": ("Nowa wizyta", "success"),
+    "REFUND": ("Zwrot środków", "success"),
+    "EXPIRED": ("Wygasła rezerwacja", "warning"),
+    "INFO": ("Informacja", "info"),
+}
+
+
+@auth_bp.route("/notifications")
+@login_required
+def notifications():
+    """Widok tabeli aktualności i powiadomień dla pacjenta oraz terapeuty."""
+    if current_user.is_admin or not (current_user.is_patient or current_user.is_therapist):
+        return _redirect_for_user(current_user)
+
+    user_id = int(current_user.get_id())
+    raw_items = get_user_notifications(user_id=user_id, limit=60)
+
+    items = []
+    unread_count = 0
+    for item in raw_items:
+        if not item.is_read:
+            unread_count += 1
+        cat_label, cat_badge = CATEGORY_LABELS.get(item.category, ("Informacja", "info"))
+        items.append(
+            {
+                "notification_id": item.notification_id,
+                "created_at_label": item.created_at.strftime("%d.%m.%Y, %H:%M"),
+                "category_label": cat_label,
+                "category_badge": cat_badge,
+                "title": item.title,
+                "message": item.message,
+                "is_read": item.is_read,
+            }
+        )
+
+    back_url = (
+        url_for("therapist.dashboard", tab="visits")
+        if current_user.is_therapist
+        else url_for("patient.dashboard")
+    )
+
+    return render_template(
+        "notifications.html",
+        notifications=items,
+        unread_count=unread_count,
+        back_url=back_url,
+    )
+
+
+@auth_bp.route("/notifications/unread-count", methods=["GET"])
+@login_required
+def notifications_unread_count():
+    """Lekki endpoint JSON odświeżający czerwony licznik na ikonie dzwoneczka."""
+    if current_user.is_admin or not (current_user.is_patient or current_user.is_therapist):
+        return jsonify({"count": 0}), 200
+
+    count = get_unread_notifications_count(int(current_user.get_id()))
+    return jsonify({"count": count}), 200
+
+
+@auth_bp.route("/notifications/<int:notification_id>/read", methods=["POST"])
+@login_required
+def mark_single_notification_read(notification_id: int):
+    """Oznacza pojedynczą aktualność jako przeczytaną."""
+    if not current_user.is_admin:
+        mark_notification_as_read(notification_id, int(current_user.get_id()))
+    return redirect(url_for("auth.notifications"))
+
+
+@auth_bp.route("/notifications/read-all", methods=["POST"])
+@login_required
+def mark_all_notifications_read():
+    """Oznacza wszystkie aktualności jako przeczytane."""
+    if not current_user.is_admin:
+        mark_all_notifications_as_read(int(current_user.get_id()))
+        flash("Wszystkie aktualności oznaczono jako przeczytane.", "success")
+    return redirect(url_for("auth.notifications"))

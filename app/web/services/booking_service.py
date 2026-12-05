@@ -21,6 +21,7 @@ from app.database.models import (
     TherapistSpecialization,
 )
 from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
+from app.web.services.notification_service import create_notification
 from app.web.services.schedule_service import (
     POLISH_MONTHS,
     POLISH_WEEKDAYS,
@@ -103,14 +104,18 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
     Zwalnia przeterminowane blokady PENDING, a następnie pobiera dla panelu pacjenta:
     1. Aktywne rezerwacje oczekujące na płatność (PENDING).
     2. Potwierdzone nadchodzące wizyty (CONFIRMED) wraz z wyliczeniem prawa do zwrotu (>24h).
-    3. Wizyty odwołane przez terapeutę lub pacjenta.
+    (Historia odwołanych wizyt jest obsługiwana w zakładce Aktualności).
     """
     release_expired_pending_reservations(commit=True)
     now = datetime.now()
 
     stmt = (
         db.select(Reservation)
-        .where(Reservation.patient_id == patient_id)
+        .where(
+            Reservation.patient_id == patient_id,
+            Reservation.is_active.is_(True),
+            Reservation.status.in_(["PENDING", "CONFIRMED"]),
+        )
         .options(
             joinedload(Reservation.therapist_specialization).joinedload(
                 TherapistSpecialization.specialization
@@ -126,7 +131,6 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
 
     pending_holds: list[dict[str, Any]] = []
     confirmed_visits: list[dict[str, Any]] = []
-    cancelled_visits: list[dict[str, Any]] = []
 
     for res in all_reservations:
         day_obj = res.start_at.date()
@@ -183,35 +187,11 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     ),
                 }
             )
-        elif res.status == "CANCELLED" and res.cancellation_reason:
-            refunded_payment = next(
-                (p for p in res.payments if p.status == "REFUNDED"), None
-            )
-            cancelled_visits.append(
-                {
-                    "reservation_id": res.reservation_id,
-                    "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
-                    "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
-                    "specialization_name": spec_name,
-                    "therapist_id": therapist_obj.therapist_id,
-                    "therapist_is_active": bool(therapist_obj.is_active),
-                    "therapist_name": therapist_user.full_name,
-                    "reason": res.cancellation_reason,
-                    "was_refunded": refunded_payment is not None,
-                    "refund_amount_formatted": (
-                        f"{Decimal(refunded_payment.amount):.2f} PLN"
-                        if refunded_payment is not None
-                        else "0.00 PLN"
-                    ),
-                }
-            )
-
-    cancelled_visits.reverse()
 
     return {
         "pending_holds": pending_holds,
         "confirmed_visits": confirmed_visits,
-        "cancelled_by_clinic": cancelled_visits[:6],
+        "cancelled_by_clinic": [],
     }
 
 
@@ -784,18 +764,32 @@ def cancel_patient_confirmed_visit(patient_id: int, reservation_id: int) -> tupl
     - > 24h przed rozpoczęciem wizyty -> pełny zwrot pieniędzy na saldo pacjenta (i odjęcie z salda terapeuty).
     - <= 24h przed rozpoczęciem wizyty -> brak zwrotu pieniędzy.
     - Termin natychmiast wraca do puli wolnych godzin w grafiku terapeuty.
+    - Terapeuta otrzymuje powiadomienie w Aktualnościach o odwołaniu wizyty przez pacjenta.
     """
     from app.web.services.payment_service import refund_reservation_if_paid
 
     now = datetime.now()
-    reservation = db.session.scalars(
-        db.select(Reservation)
-        .where(
-            Reservation.reservation_id == reservation_id,
-            Reservation.patient_id == patient_id,
+    reservation = (
+        db.session.scalars(
+            db.select(Reservation)
+            .where(
+                Reservation.reservation_id == reservation_id,
+                Reservation.patient_id == patient_id,
+            )
+            .options(
+                joinedload(Reservation.patient).joinedload(Patient.user),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.therapist
+                ),
+            )
+            .with_for_update()
         )
-        .with_for_update()
-    ).first()
+        .unique()
+        .first()
+    )
 
     if reservation is None or not reservation.is_active or reservation.status != "CONFIRMED":
         return False, "Nie znaleziono aktywnej wizyty do odwołania."
@@ -804,7 +798,10 @@ def cancel_patient_confirmed_visit(patient_id: int, reservation_id: int) -> tupl
         return False, "Nie można odwołać wizyty, która już się rozpoczęła lub zakończyła."
 
     is_more_than_24h = (reservation.start_at - now) > timedelta(hours=24)
-    visit_label = f"{reservation.start_at.strftime('%d.%m.%Y')} ({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')})"
+    visit_label = (
+        f"{reservation.start_at.strftime('%d.%m.%Y')} "
+        f"({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')})"
+    )
 
     if is_more_than_24h:
         reason = f"Odwołano przez pacjenta na ponad 24h przed wizytą ({visit_label})."
@@ -816,6 +813,34 @@ def cancel_patient_confirmed_visit(patient_id: int, reservation_id: int) -> tupl
         cancellation_reason=reason,
         force_refund=is_more_than_24h,
     )
+
+    # Powiadomienie dla terapeuty o zwolnionym miejscu w grafiku
+    therapist_obj = (
+        reservation.therapist_specialization.therapist
+        if reservation.therapist_specialization
+        else None
+    )
+    specialization_obj = (
+        reservation.therapist_specialization.specialization
+        if reservation.therapist_specialization
+        else None
+    )
+    if therapist_obj and therapist_obj.user_id:
+        patient_name = (
+            reservation.patient.user.full_name
+            if reservation.patient and reservation.patient.user
+            else f"Pacjent #{patient_id}"
+        )
+        spec_name = specialization_obj.name if specialization_obj else "Konsultacja"
+        create_notification(
+            user_id=therapist_obj.user_id,
+            category="CANCELLED",
+            title=f"Wizyta odwołana przez pacjenta ({spec_name})",
+            message=(
+                f"Pacjent {patient_name} odwołał wizytę zaplanowaną na {visit_label}."
+            ),
+        )
+
     db.session.commit()
 
     if was_refunded:
@@ -850,6 +875,7 @@ def reschedule_confirmed_reservation(
     dotychczasowego statusu płatności i ceny konsultacji.
     Najpierw sprawdza i blokuje nowy termin — jeśli jest zajęty lub niedostępny,
     wykonuje rollback i pozostawia dotychczasowy termin wizyty bez zmian.
+    Wysyła powiadomienie w Aktualnościach do drugiej strony (pacjenta lub terapeuty).
     """
     try:
         new_work_date = date.fromisoformat(new_work_date_str.strip())
@@ -867,23 +893,28 @@ def reschedule_confirmed_reservation(
     if new_work_date > _get_patient_max_date():
         return False, "Wybrany termin wykracza poza maksymalny zakres kalendarza. Dotychczasowy termin pozostał bez zmian."
 
-    reservation = db.session.scalars(
-        db.select(Reservation)
-        .where(
-            Reservation.reservation_id == reservation_id,
-            Reservation.is_active.is_(True),
-            Reservation.status == "CONFIRMED",
+    reservation = (
+        db.session.scalars(
+            db.select(Reservation)
+            .where(
+                Reservation.reservation_id == reservation_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+            )
+            .options(
+                joinedload(Reservation.patient).joinedload(Patient.user),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.therapist_specialization)
+                .joinedload(TherapistSpecialization.therapist)
+                .joinedload(Therapist.user),
+            )
+            .with_for_update()
         )
-        .options(
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.therapist_specialization)
-            .joinedload(TherapistSpecialization.therapist)
-            .joinedload(Therapist.user),
-        )
-        .with_for_update()
-    ).first()
+        .unique()
+        .first()
+    )
 
     if reservation is None:
         return False, "Nie znaleziono aktywnej potwierdzonej wizyty do przełożenia."
@@ -990,6 +1021,49 @@ def reschedule_confirmed_reservation(
     reservation.schedule_id = matching_schedule.schedule_id
     reservation.start_at = new_start
     reservation.end_at = new_end
+
+    # Powiadomienie dla drugiej strony (pacjenta lub terapeuty)
+    therapist_obj = reservation.therapist_specialization.therapist
+    spec_name = (
+        reservation.therapist_specialization.specialization.name
+        if reservation.therapist_specialization
+        and reservation.therapist_specialization.specialization
+        else "Konsultacja"
+    )
+    therapist_name = (
+        therapist_obj.user.full_name
+        if therapist_obj and therapist_obj.user
+        else "Specjalista"
+    )
+    patient_name = (
+        reservation.patient.user.full_name
+        if reservation.patient and reservation.patient.user
+        else f"Pacjent #{reservation.patient_id}"
+    )
+
+    if therapist_id is not None:
+        if reservation.patient and reservation.patient.user_id:
+            create_notification(
+                user_id=reservation.patient.user_id,
+                category="RESCHEDULED",
+                title=f"Zmiana terminu wizyty ({spec_name})",
+                message=(
+                    f"Specjalista {therapist_name} przełożył Twoją wizytę "
+                    f"z {old_label} na nowy termin: {new_label}."
+                ),
+            )
+    else:
+        if therapist_obj and therapist_obj.user_id:
+            create_notification(
+                user_id=therapist_obj.user_id,
+                category="RESCHEDULED",
+                title=f"Pacjent przełożył wizytę ({spec_name})",
+                message=(
+                    f"Pacjent {patient_name} zmienił termin wizyty "
+                    f"z {old_label} na nowy termin: {new_label}."
+                ),
+            )
+
     db.session.commit()
 
     return (
