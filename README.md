@@ -86,7 +86,7 @@ ADMIN_PASSWORD=1234
 
 ```bash
 
-python -m app.database.seed
+python -m app.database.seed --clear --init --yes
 
 python run.py
 
