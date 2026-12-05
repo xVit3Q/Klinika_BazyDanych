@@ -32,15 +32,7 @@
     {%- endif -%}
 {%- endmacro %}
 
-{% macro reschedule_calendar_url(reservation_id) -%}
-    {%- if is_admin_view -%}
-        {{ url_for('admin.reschedule_therapist_calendar_data', therapist_id=therapist.therapist_id, reservation_id=reservation_id) }}
-    {%- else -%}
-        {{ url_for('therapist.reschedule_calendar_data', reservation_id=reservation_id) }}
-    {%- endif -%}
-{%- endmacro %}
-
-{% macro reschedule_submit_url(reservation_id) -%}
+{% macro reschedule_reservation_url(reservation_id) -%}
     {%- if is_admin_view -%}
         {{ url_for('admin.reschedule_therapist_reservation_route', therapist_id=therapist.therapist_id, reservation_id=reservation_id) }}
     {%- else -%}
@@ -135,7 +127,7 @@
                                 <th>Specjalizacja</th>
                                 <th style="width: 115px;">Koszt</th>
                                 <th style="width: 165px;">Płatność</th>
-                                <th style="width: 1%; white-space: nowrap;">Akcja</th>
+                                <th style="width: 225px;">Akcja</th>
                             </tr>
                         </thead>
                         <tbody>
@@ -161,14 +153,12 @@
                                             <span class="badge badge-info" style="margin-bottom: 0;">Płatność na miejscu</span>
                                         {% endif %}
                                     </td>
-                                    <td style="white-space: nowrap;">
-                                        <div class="action-buttons-nowrap">
-                                            <button type="button"
-                                                    class="btn-primary btn-sm open-reschedule-modal"
-                                                    data-calendar-url="{{ reschedule_calendar_url(res.reservation_id) }}"
-                                                    data-submit-url="{{ reschedule_submit_url(res.reservation_id) }}">
+                                    <td>
+                                        <div class="action-buttons">
+                                            <a href="{{ reschedule_reservation_url(res.reservation_id) }}"
+                                               class="btn-primary btn-sm btn-inline">
                                                 Przełóż
-                                            </button>
+                                            </a>
 
                                             <form method="POST"
                                                   action="{{ cancel_reservation_url(res.reservation_id) }}"
@@ -190,276 +180,6 @@
         <p class="text-muted">Brak zaplanowanych wizyt w najbliższych 14 dniach.</p>
     {% endif %}
 </section>
-
-{# ============================================================================
-   OKNO POP-UP: PRZEŁOŻENIE TERMINU WIZYTY (TERAPEUTA / ADMINISTRATOR)
-   ============================================================================ #}
-<div id="rescheduleModalOverlay" class="modal-overlay" hidden>
-    <div class="modal-box reschedule-modal-box" role="dialog" aria-modal="true" aria-labelledby="rescheduleModalTitle">
-        <div class="modal-top-bar">
-            <span id="rescheduleSubtitleTag" class="modal-subtitle-tag">Wybór nowego terminu</span>
-            <button type="button" id="closeRescheduleTopBtn" class="modal-close-btn">&times; Zamknij</button>
-        </div>
-
-        <h3 id="rescheduleModalTitle" style="margin-bottom: 0.25rem;">Przełożenie terminu wizyty</h3>
-        <p id="rescheduleCurrentInfo" class="subtitle" style="margin-bottom: 0.85rem; font-size: 0.92rem;">
-            Ładowanie kalendarza...
-        </p>
-
-        <div id="rescheduleErrorBanner" class="alert alert-danger" hidden></div>
-
-        <div id="rescheduleCalendarBody">
-            <div class="calendar-nav-bar" style="margin-bottom: 0.65rem;">
-                <button type="button" id="reschedPrevMonthBtn" class="btn-secondary btn-sm">
-                    &larr; Poprzedni miesiąc
-                </button>
-                <div id="reschedMonthTitle" class="calendar-month-title" style="font-size: 1.05rem;">
-                    --
-                </div>
-                <button type="button" id="reschedNextMonthBtn" class="btn-secondary btn-sm">
-                    Następny miesiąc &rarr;
-                </button>
-            </div>
-
-            <div class="calendar-grid reschedule-calendar-grid" id="reschedCalendarGrid"></div>
-
-            <div class="calendar-legend-bottom" style="margin-top: 0.65rem; padding: 0.45rem 0.65rem; gap: 0.85rem; font-size: 0.78rem;">
-                <span class="legend-item"><span class="legend-dot dot-gray"></span> Minął</span>
-                <span class="legend-item"><span class="legend-dot dot-blue"></span> Dzisiaj</span>
-                <span class="legend-item"><span class="legend-dot dot-green"></span> Wolne terminy</span>
-                <span class="legend-item"><span class="legend-dot dot-purple"></span> 1–3 godz. wolne</span>
-                <span class="legend-item"><span class="legend-dot dot-navy"></span> Brak miejsc</span>
-                <span class="legend-item"><span class="legend-dot dot-red"></span> Dzień wolny</span>
-            </div>
-
-            <div id="reschedSlotsPanel" class="resched-slots-panel" hidden>
-                <div class="resched-slots-header">
-                    Dostępne godziny w dniu <strong id="reschedSelectedDayLabel"></strong>:
-                </div>
-                <div id="reschedSlotsWrap" class="slots-wrap"></div>
-            </div>
-
-            <div id="reschedSelectedSummary" class="resched-selected-banner" hidden>
-                Nowy wybrany termin: <strong id="reschedChosenSummaryText"></strong>
-            </div>
-        </div>
-
-        <form id="rescheduleVisitForm" method="POST" action="">
-            <input type="hidden" name="work_date" id="reschedWorkDateInput" value="">
-            <input type="hidden" name="start_time" id="reschedStartTimeInput" value="">
-
-            <div class="reschedule-modal-footer">
-                <button type="submit" id="confirmRescheduleBtn" class="btn-primary reschedule-submit-btn" disabled>
-                    Przełóż
-                </button>
-                <button type="button" id="cancelRescheduleBottomBtn" class="btn-danger reschedule-cancel-btn">
-                    Anuluj
-                </button>
-            </div>
-        </form>
-    </div>
-</div>
-
-<script>
-document.addEventListener("DOMContentLoaded", function () {
-    const reschedOverlay = document.getElementById("rescheduleModalOverlay");
-    const reschedForm = document.getElementById("rescheduleVisitForm");
-    const reschedSubtitleTag = document.getElementById("rescheduleSubtitleTag");
-    const reschedCurrentInfo = document.getElementById("rescheduleCurrentInfo");
-    const reschedErrorBanner = document.getElementById("rescheduleErrorBanner");
-    const reschedPrevBtn = document.getElementById("reschedPrevMonthBtn");
-    const reschedNextBtn = document.getElementById("reschedNextMonthBtn");
-    const reschedMonthTitle = document.getElementById("reschedMonthTitle");
-    const reschedGrid = document.getElementById("reschedCalendarGrid");
-    const reschedSlotsPanel = document.getElementById("reschedSlotsPanel");
-    const reschedSelectedDayLabel = document.getElementById("reschedSelectedDayLabel");
-    const reschedSlotsWrap = document.getElementById("reschedSlotsWrap");
-    const reschedSelectedSummary = document.getElementById("reschedSelectedSummary");
-    const reschedChosenSummaryText = document.getElementById("reschedChosenSummaryText");
-    const reschedWorkDateInput = document.getElementById("reschedWorkDateInput");
-    const reschedStartTimeInput = document.getElementById("reschedStartTimeInput");
-    const confirmRescheduleBtn = document.getElementById("confirmRescheduleBtn");
-
-    let activeCalendarUrl = "";
-    let currentCalendarData = null;
-    let selectedDayIso = null;
-
-    function resetSlotSelection() {
-        reschedWorkDateInput.value = "";
-        reschedStartTimeInput.value = "";
-        reschedSelectedSummary.hidden = true;
-        confirmRescheduleBtn.disabled = true;
-    }
-
-    function renderDaySlots(dayObj) {
-        selectedDayIso = dayObj.iso;
-        resetSlotSelection();
-
-        reschedGrid.querySelectorAll(".calendar-cell").forEach(function (el) {
-            el.classList.toggle("cal-selected", el.dataset.iso === dayObj.iso);
-        });
-
-        reschedSelectedDayLabel.textContent = dayObj.full_label;
-        reschedSlotsWrap.innerHTML = "";
-
-        dayObj.free_slots.forEach(function (slot) {
-            const btn = document.createElement("button");
-            btn.type = "button";
-            btn.className = "slot-select-btn";
-
-            if (slot.is_current) {
-                btn.textContent = slot.label + " (obecny)";
-                btn.disabled = true;
-                btn.style.opacity = "0.55";
-                btn.style.cursor = "not-allowed";
-            } else {
-                btn.textContent = slot.label;
-                btn.addEventListener("click", function () {
-                    reschedSlotsWrap.querySelectorAll(".slot-select-btn").forEach(function (b) {
-                        b.classList.remove("is-selected");
-                    });
-                    btn.classList.add("is-selected");
-                    reschedWorkDateInput.value = dayObj.iso;
-                    reschedStartTimeInput.value = slot.start;
-                    reschedChosenSummaryText.textContent = dayObj.full_label + ", godz. " + slot.label;
-                    reschedSelectedSummary.hidden = false;
-                    confirmRescheduleBtn.disabled = false;
-                });
-            }
-            reschedSlotsWrap.appendChild(btn);
-        });
-
-        reschedSlotsPanel.hidden = false;
-    }
-
-    function renderCalendarMonth(data) {
-        currentCalendarData = data;
-        reschedSubtitleTag.textContent = "Pacjent: " + data.patient_name + " • " + data.specialization_name;
-        reschedCurrentInfo.innerHTML =
-            "Obecny termin wizyty: <strong>" + data.current_when_label + "</strong>. Wybierz nowy dzień i godzinę z kalendarza poniżej:";
-
-        reschedMonthTitle.textContent = data.month_name + " " + data.year;
-        reschedPrevBtn.disabled = !data.can_go_prev;
-        reschedNextBtn.disabled = !data.can_go_next;
-
-        reschedGrid.innerHTML = "";
-        ["Pon", "Wt", "Śr", "Czw", "Pt", "Sob", "Nd"].forEach(function (wd) {
-            const header = document.createElement("div");
-            header.className = "calendar-weekday";
-            header.textContent = wd;
-            reschedGrid.appendChild(header);
-        });
-
-        let autoSelectDay = null;
-
-        data.weeks.forEach(function (week) {
-            week.forEach(function (day) {
-                if (!day) {
-                    const emptyCell = document.createElement("div");
-                    emptyCell.className = "calendar-cell calendar-empty";
-                    reschedGrid.appendChild(emptyCell);
-                    return;
-                }
-
-                if (!day.is_clickable) {
-                    const divCell = document.createElement("div");
-                    divCell.className = "calendar-cell pat-cal-" + day.color_status + " pat-cal-disabled";
-                    divCell.innerHTML =
-                        '<div class="cal-day-num">' + day.day_number + "</div>" +
-                        '<div class="cal-day-label">' + day.status_label + "</div>";
-                    reschedGrid.appendChild(divCell);
-                } else {
-                    const btnCell = document.createElement("button");
-                    btnCell.type = "button";
-                    btnCell.dataset.iso = day.iso;
-                    btnCell.className = "calendar-cell pat-cal-" + day.color_status + " resched-day-btn";
-                    btnCell.innerHTML =
-                        '<div class="cal-day-num">' + day.day_number + "</div>" +
-                        '<div class="cal-day-label">' + day.status_label + "</div>";
-                    btnCell.addEventListener("click", function () {
-                        renderDaySlots(day);
-                    });
-                    reschedGrid.appendChild(btnCell);
-
-                    if (selectedDayIso && day.iso === selectedDayIso) {
-                        autoSelectDay = day;
-                    } else if (!autoSelectDay && day.is_current_visit_day) {
-                        autoSelectDay = day;
-                    }
-                }
-            });
-        });
-
-        if (autoSelectDay) {
-            renderDaySlots(autoSelectDay);
-        } else {
-            reschedSlotsPanel.hidden = true;
-            resetSlotSelection();
-        }
-    }
-
-    async function loadRescheduleMonth(year, month) {
-        reschedErrorBanner.hidden = true;
-        const url = new URL(activeCalendarUrl, window.location.origin);
-        if (year) url.searchParams.set("year", year);
-        if (month) url.searchParams.set("month", month);
-
-        try {
-            const resp = await fetch(url.toString());
-            const data = await resp.json();
-            if (!resp.ok || !data.ok) {
-                reschedErrorBanner.textContent = data.message || "Nie udało się pobrać kalendarza.";
-                reschedErrorBanner.hidden = false;
-                return;
-            }
-            renderCalendarMonth(data);
-        } catch (err) {
-            reschedErrorBanner.textContent = "Błąd połączenia podczas ładowania kalendarza.";
-            reschedErrorBanner.hidden = false;
-        }
-    }
-
-    document.querySelectorAll(".open-reschedule-modal").forEach(function (btn) {
-        btn.addEventListener("click", function () {
-            activeCalendarUrl = this.dataset.calendarUrl;
-            reschedForm.action = this.dataset.submitUrl;
-            selectedDayIso = null;
-            resetSlotSelection();
-            reschedSlotsPanel.hidden = true;
-            reschedGrid.innerHTML = "";
-            reschedOverlay.hidden = false;
-            loadRescheduleMonth(null, null);
-        });
-    });
-
-    reschedPrevBtn.addEventListener("click", function () {
-        if (currentCalendarData && currentCalendarData.can_go_prev) {
-            selectedDayIso = null;
-            loadRescheduleMonth(currentCalendarData.prev_year, currentCalendarData.prev_month);
-        }
-    });
-
-    reschedNextBtn.addEventListener("click", function () {
-        if (currentCalendarData && currentCalendarData.can_go_next) {
-            selectedDayIso = null;
-            loadRescheduleMonth(currentCalendarData.next_year, currentCalendarData.next_month);
-        }
-    });
-
-    function closeRescheduleModal() {
-        reschedOverlay.hidden = true;
-    }
-
-    document.getElementById("closeRescheduleTopBtn").addEventListener("click", closeRescheduleModal);
-    document.getElementById("cancelRescheduleBottomBtn").addEventListener("click", closeRescheduleModal);
-    reschedOverlay.addEventListener("click", function (e) {
-        if (e.target === reschedOverlay) closeRescheduleModal();
-    });
-    document.addEventListener("keydown", function (e) {
-        if (e.key === "Escape" && !reschedOverlay.hidden) closeRescheduleModal();
-    });
-});
-</script>
 
 {# ============================================================================
    ZAKŁADKA 2: ZAKOŃCZONE WIZYTY I ROZLICZANIE PŁATNOŚCI NA MIEJSCU
@@ -583,6 +303,7 @@ document.addEventListener("DOMContentLoaded", function () {
                         </div>
                     </a>
                 {% else %}
+                    {# Dzień świąteczny (czerwony) lub w pełni zapełniony (granatowy) — nieklikalny #}
                     <div class="calendar-cell cal-status-{{ cell.color_status }} cal-disabled"
                          title="{{ cell.status_label }}">
                         <span class="cal-day-num">{{ cell.day_number }}</span>

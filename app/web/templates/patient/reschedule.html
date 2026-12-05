@@ -1,0 +1,214 @@
+{% extends "base.html" %}
+
+{% block title %}Przełożenie terminu wizyty — Panel pacjenta{% endblock %}
+
+{% block content %}
+<style>
+    :root {
+        --patient-cal-max-width: {{ calendar_ui.get('calendar_container_max_width_px', 1240) }}px;
+        --patient-cal-cell-height: {{ calendar_ui.get('day_cell_min_height_px', 115) }}px;
+        --patient-cal-day-font: {{ calendar_ui.get('day_number_font_rem', 1.2) }}rem;
+        --patient-cal-status-font: {{ calendar_ui.get('day_status_font_rem', 0.82) }}rem;
+    }
+</style>
+
+<section class="card">
+    <div class="section-header" style="margin-bottom: 1rem;">
+        <div>
+            <h1>Przełożenie terminu wizyty</h1>
+            <p class="subtitle" style="margin-bottom: 0;">
+                Wybierz nowy dostępny dzień i godzinę konsultacji. Status płatności oraz cena pozostają bez zmian.
+            </p>
+        </div>
+
+        <a href="{{ url_for('patient.dashboard') }}" class="btn-secondary btn-sm">
+            &larr; Wróć do nadchodzących wizyt
+        </a>
+    </div>
+
+    <div class="booking-summary-grid">
+        <div class="summary-item">
+            <span class="summary-label">Obecny termin wizyty</span>
+            <strong>{{ visit.day_label }}, {{ visit.time_label }}</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Specjalizacja</span>
+            <strong>{{ visit.specialization_name }}</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Terapeuta</span>
+            <strong>{{ visit.therapist_name }}</strong>
+        </div>
+        <div class="summary-item">
+            <span class="summary-label">Rozliczenie ({{ visit.price_formatted }})</span>
+            <strong>{{ visit.payment_badge }}</strong>
+        </div>
+    </div>
+</section>
+
+<section class="card">
+    <div class="calendar-nav-bar">
+        {% if calendar_data.can_go_prev %}
+            <a href="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id, year=calendar_data.prev_year, month=calendar_data.prev_month) }}"
+               class="btn-secondary btn-sm">
+                &larr; Poprzedni miesiąc
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">&larr; Poprzedni miesiąc</span>
+        {% endif %}
+
+        <div class="calendar-month-title">
+            {{ calendar_data.month_name }} {{ calendar_data.year }}
+        </div>
+
+        {% if calendar_data.can_go_next %}
+            <a href="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id, year=calendar_data.next_year, month=calendar_data.next_month) }}"
+               class="btn-secondary btn-sm">
+                Następny miesiąc &rarr;
+            </a>
+        {% else %}
+            <span class="btn-disabled-nav">Następny miesiąc &rarr;</span>
+        {% endif %}
+    </div>
+
+    <div class="calendar-grid patient-calendar-grid">
+        {% for weekday in ['Pon', 'Wt', 'Śr', 'Czw', 'Pt', 'Sob', 'Nd'] %}
+            <div class="calendar-weekday">{{ weekday }}</div>
+        {% endfor %}
+
+        {% for week in calendar_data.weeks %}
+            {% for cell in week %}
+                {% if cell is none %}
+                    <div class="calendar-cell calendar-empty"></div>
+                {% elif cell.is_clickable %}
+                    {% set is_selected = calendar_data.selected_day and calendar_data.selected_day.iso == cell.iso %}
+                    <a href="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id, year=calendar_data.year, month=calendar_data.month, day=cell.iso) }}"
+                       class="calendar-cell pat-cal-{{ cell.color_status }} {% if is_selected %}cal-selected{% endif %}">
+                        <span class="cal-day-num">{{ cell.day_number }}</span>
+                        <span class="cal-day-label">{{ cell.status_label }}</span>
+                    </a>
+                {% else %}
+                    <div class="calendar-cell pat-cal-{{ cell.color_status }} pat-cal-disabled"
+                         title="{{ cell.status_label }}">
+                        <span class="cal-day-num">{{ cell.day_number }}</span>
+                        <span class="cal-day-label">{{ cell.status_label }}</span>
+                    </div>
+                {% endif %}
+            {% endfor %}
+        {% endfor %}
+    </div>
+
+    <div class="calendar-legend-bottom">
+        <div class="legend-item"><span class="legend-dot dot-gray"></span> Minął</div>
+        <div class="legend-item"><span class="legend-dot dot-blue"></span> Dzisiaj</div>
+        <div class="legend-item"><span class="legend-dot dot-green"></span> Wolne terminy</div>
+        <div class="legend-item"><span class="legend-dot dot-purple"></span> 1–3 godz. wolne</div>
+        <div class="legend-item"><span class="legend-dot dot-navy"></span> Brak miejsc</div>
+        <div class="legend-item"><span class="legend-dot dot-red"></span> Dzień wolny</div>
+        <div class="legend-item"><span class="legend-dot dot-selected"></span> Wybrany dzień</div>
+    </div>
+
+    {% if calendar_data.selected_day %}
+        {% set day_info = calendar_data.selected_day %}
+        <div class="day-detail-panel">
+            <div class="day-stepper-bar">
+                {% if day_info.can_go_prev_day %}
+                    <a href="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id, year=day_info.prev_day_year, month=day_info.prev_day_month, day=day_info.prev_day_iso) }}"
+                       class="btn-secondary btn-sm">
+                        &larr; Poprzedni dzień
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">&larr; Poprzedni dzień</span>
+                {% endif %}
+
+                <div class="day-stepper-title">{{ day_info.full_label }}</div>
+
+                {% if day_info.can_go_next_day %}
+                    <a href="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id, year=day_info.next_day_year, month=day_info.next_day_month, day=day_info.next_day_iso) }}"
+                       class="btn-secondary btn-sm">
+                        Następny dzień &rarr;
+                    </a>
+                {% else %}
+                    <span class="btn-disabled-nav">Następny dzień &rarr;</span>
+                {% endif %}
+            </div>
+
+            <div class="spec-slots-block">
+                <strong>Wybierz nową godzinę konsultacji ({{ calendar_data.duration_minutes }} min):</strong>
+                <div class="slots-wrap" style="margin-top: 0.65rem;">
+                    {% for slot in day_info.free_slots %}
+                        {% set is_current_slot = (day_info.iso == visit.current_date_iso and slot.start == visit.current_start_str) %}
+                        {% if is_current_slot %}
+                            <button type="button"
+                                    class="slot-select-btn"
+                                    disabled
+                                    style="opacity: 0.55; cursor: not-allowed;">
+                                {{ slot.label }} (obecny termin)
+                            </button>
+                        {% else %}
+                            <button type="button"
+                                    class="slot-select-btn pick-reschedule-slot-btn"
+                                    data-date="{{ day_info.iso }}"
+                                    data-date-label="{{ day_info.full_label }}"
+                                    data-start="{{ slot.start }}"
+                                    data-time-label="{{ slot.label }}">
+                                {{ slot.label }}
+                            </button>
+                        {% endif %}
+                    {% endfor %}
+                </div>
+            </div>
+
+            <div id="chosenNewVisitBanner" class="alert alert-info" style="margin-top: 1rem;" hidden>
+                Wybrany nowy termin wizyty: <strong id="chosenNewVisitLabel"></strong>
+            </div>
+        </div>
+    {% else %}
+        <p class="subtitle" style="margin-top: 1rem; margin-bottom: 0; text-align: center;">
+            Kliknij wybrany dostępny dzień w kalendarzu powyżej, aby wyświetlić wolne godziny konsultacji.
+        </p>
+    {% endif %}
+
+    <form method="POST"
+          action="{{ url_for('patient.reschedule_confirmed_visit', reservation_id=visit.reservation_id) }}"
+          style="margin-top: 1.25rem; padding-top: 1rem; border-top: 1px solid var(--border);">
+        <input type="hidden" name="work_date" id="rescheduleWorkDateInput" value="">
+        <input type="hidden" name="start_time" id="rescheduleStartTimeInput" value="">
+
+        <div class="section-header">
+            <button type="submit" id="submitRescheduleBtn" class="btn-primary btn-inline" disabled>
+                Przełóż
+            </button>
+
+            <a href="{{ url_for('patient.dashboard') }}" class="btn-danger btn-inline">
+                Anuluj
+            </a>
+        </div>
+    </form>
+</section>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const slotButtons = document.querySelectorAll(".pick-reschedule-slot-btn");
+    const workDateInput = document.getElementById("rescheduleWorkDateInput");
+    const startTimeInput = document.getElementById("rescheduleStartTimeInput");
+    const submitBtn = document.getElementById("submitRescheduleBtn");
+    const chosenBanner = document.getElementById("chosenNewVisitBanner");
+    const chosenLabel = document.getElementById("chosenNewVisitLabel");
+
+    slotButtons.forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            slotButtons.forEach(function (other) {
+                other.classList.remove("is-selected");
+            });
+            btn.classList.add("is-selected");
+            workDateInput.value = btn.dataset.date;
+            startTimeInput.value = btn.dataset.start;
+            chosenLabel.textContent = btn.dataset.dateLabel + ", godz. " + btn.dataset.timeLabel;
+            chosenBanner.hidden = false;
+            submitBtn.disabled = false;
+        });
+    });
+});
+</script>
+{% endblock %}

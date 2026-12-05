@@ -29,7 +29,6 @@ from app.web.services.booking_service import (
     cancel_patient_confirmed_visit,
     create_pending_reservation_hold,
     get_patient_dashboard_data,
-    get_reschedule_calendar_payload,
     get_therapists_for_specialization,
     reschedule_confirmed_reservation,
 )
@@ -490,56 +489,119 @@ def cancel_confirmed_visit(reservation_id: int):
     return redirect(url_for("patient.dashboard"))
 
 
-@patient_bp.route("/reservations/<int:reservation_id>/reschedule-calendar", methods=["GET"])
-@login_required
-@role_required("patient", "admin")
-def reschedule_calendar_data(reservation_id: int):
-    """Zwraca dane kalendarza dostępnych terminów dla okna przełożenia wizyty pacjenta."""
-    patient = _resolve_patient_for_view()
-    if patient is None:
-        return jsonify({"ok": False, "message": "Brak aktywnego profilu pacjenta."}), 401
-
-    year = request.args.get("year", type=int)
-    month = request.args.get("month", type=int)
-
-    ok, payload = get_reschedule_calendar_payload(
-        reservation_id=reservation_id,
-        year=year,
-        month=month,
-        patient_id=patient.patient_id,
-    )
-    return jsonify({"ok": ok, **payload}), (200 if ok else 400)
-
-
-@patient_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["POST"])
+@patient_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["GET", "POST"])
 @login_required
 @role_required("patient", "admin")
 def reschedule_confirmed_visit(reservation_id: int):
-    """Przekłada potwierdzoną wizytę pacjenta na wybrany w kalendarzu termin."""
-    readonly_resp = _guard_admin_readonly("patient.dashboard")
-    if readonly_resp is not None:
-        return readonly_resp
-
+    """
+    Podstrona przełożenia potwierdzonej wizyty pacjenta (analogiczna do okna płatności):
+    - GET: wyświetla kalendarz dostępnych dni i godzin u danego terapeuty.
+    - POST: sprawdza nowy termin i atomowo przepisuje wizytę (lub zostawia stary termin bez zmian).
+    """
     patient = _resolve_patient_for_view()
     if patient is None:
-        return redirect(url_for("auth.login"))
+        return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
 
-    work_date_str = request.form.get("work_date", "").strip()
-    start_time_str = request.form.get("start_time", "").strip()
+    if request.method == "POST":
+        readonly_resp = _guard_admin_readonly("patient.dashboard")
+        if readonly_resp is not None:
+            return readonly_resp
 
-    try:
-        ok, msg = reschedule_confirmed_reservation(
-            reservation_id=reservation_id,
-            new_work_date_str=work_date_str,
-            new_start_time_str=start_time_str,
-            patient_id=patient.patient_id,
+        work_date_str = request.form.get("work_date", "").strip()
+        start_time_str = request.form.get("start_time", "").strip()
+
+        try:
+            ok, msg = reschedule_confirmed_reservation(
+                reservation_id=reservation_id,
+                new_work_date_str=work_date_str,
+                new_start_time_str=start_time_str,
+                patient_id=patient.patient_id,
+            )
+            if ok:
+                flash(msg, "success")
+                return redirect(url_for("patient.dashboard"))
+            flash(msg, "danger")
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash(
+                "Wystąpił błąd bazy danych podczas przekładania wizyty. Dotychczasowy termin pozostał bez zmian.",
+                "danger",
+            )
+
+        return redirect(
+            url_for(
+                "patient.reschedule_confirmed_visit",
+                reservation_id=reservation_id,
+                day=work_date_str or None,
+            )
         )
-        flash(msg, "success" if ok else "danger")
-    except SQLAlchemyError:
-        db.session.rollback()
-        flash("Wystąpił błąd bazy danych podczas przekładania wizyty.", "danger")
 
-    return redirect(url_for("patient.dashboard"))
+    now = datetime.now()
+    reservation = db.session.scalars(
+        db.select(Reservation)
+        .where(
+            Reservation.reservation_id == reservation_id,
+            Reservation.patient_id == patient.patient_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+        )
+        .options(
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.therapist_specialization)
+            .joinedload(TherapistSpecialization.therapist)
+            .joinedload(Therapist.user),
+            joinedload(Reservation.payments),
+        )
+    ).unique().first()
+
+    if reservation is None or reservation.start_at <= now:
+        flash("Nie znaleziono aktywnej nadchodzącej wizyty do przełożenia.", "warning")
+        return redirect(url_for("patient.dashboard"))
+
+    therapist = reservation.therapist_specialization.therapist
+    specialization = reservation.therapist_specialization.specialization
+
+    year = request.args.get("year", default=reservation.start_at.year, type=int)
+    month = request.args.get("month", default=reservation.start_at.month, type=int)
+    if not (1 <= month <= 12):
+        month = reservation.start_at.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    calendar_data = build_patient_booking_calendar(
+        therapist=therapist,
+        specialization=specialization,
+        year=year,
+        month=month,
+        selected_day_str=selected_day,
+        exclude_reservation_id=reservation.reservation_id,
+    )
+
+    paid_online = any(p.status == "PAID" for p in reservation.payments)
+    weekday_name = POLISH_WEEKDAYS[reservation.start_at.weekday()]
+    current_visit_info = {
+        "reservation_id": reservation.reservation_id,
+        "day_label": f"{weekday_name}, {reservation.start_at.strftime('%d.%m.%Y')}",
+        "time_label": f"{reservation.start_at.strftime('%H:%M')} – {reservation.end_at.strftime('%H:%M')}",
+        "current_date_iso": reservation.start_at.date().isoformat(),
+        "current_start_str": reservation.start_at.strftime("%H:%M"),
+        "specialization_name": specialization.name,
+        "therapist_name": therapist.user.full_name,
+        "price_formatted": f"{Decimal(reservation.price_at_booking):.2f} PLN",
+        "payment_badge": "Opłacono online" if paid_online else "Płatność na miejscu",
+        "paid_online": paid_online,
+    }
+
+    return render_template(
+        "patient/reschedule.html",
+        patient=patient,
+        therapist=therapist,
+        specialization=specialization,
+        visit=current_visit_info,
+        calendar_data=calendar_data,
+        calendar_ui=CALENDAR_UI_TABLE,
+    )
 
 
 # ==============================================================================

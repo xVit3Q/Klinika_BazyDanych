@@ -340,7 +340,7 @@ def build_patient_booking_calendar(
     exclude_reservation_id: int | None = None,
 ) -> dict[str, Any]:
     """
-    Buduje interaktywny kalendarz terminów (używany podczas rejestracji oraz w oknie
+    Buduje interaktywny kalendarz terminów (używany podczas rejestracji oraz na podstronie
     przełożenia wizyty), uwzględniając dni wolne z tabeli days_off (czerwone, nieklikalne)
     oraz w pełni zapełnione dni (granatowe, nieklikalne).
     """
@@ -836,140 +836,8 @@ def cancel_patient_confirmed_visit(patient_id: int, reservation_id: int) -> tupl
 
 
 # ==============================================================================
-# PRZEŁOŻENIE TERMINU WIZYTY (DLA PACJENTA, TERAPEUTY ORAZ ADMINISTRATORA)
+# PRZEŁOŻENIE TERMINU WIZYTY (ATOMOWE SPRAWDZENIE I PRZEPISANIE)
 # ==============================================================================
-def get_reschedule_calendar_payload(
-    reservation_id: int,
-    year: int | None = None,
-    month: int | None = None,
-    patient_id: int | None = None,
-    therapist_id: int | None = None,
-) -> tuple[bool, dict[str, Any]]:
-    """
-    Zwraca dane kalendarza w formacie bezpiecznym do serializacji JSON
-    dla okna pop-up „Przełożenie terminu wizyty”.
-    """
-    now = datetime.now()
-    reservation = db.session.scalars(
-        db.select(Reservation)
-        .where(
-            Reservation.reservation_id == reservation_id,
-            Reservation.is_active.is_(True),
-            Reservation.status == "CONFIRMED",
-        )
-        .options(
-            joinedload(Reservation.schedule),
-            joinedload(Reservation.patient).joinedload(Patient.user)
-            if hasattr(Reservation, "patient")
-            else joinedload(Reservation.therapist_specialization),
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.therapist_specialization)
-            .joinedload(TherapistSpecialization.therapist)
-            .joinedload(Therapist.user),
-        )
-    ).first()
-
-    if reservation is None or reservation.start_at <= now:
-        return False, {"message": "Nie znaleziono aktywnej nadchodzącej wizyty do przełożenia."}
-
-    therapist = reservation.therapist_specialization.therapist
-    specialization = reservation.therapist_specialization.specialization
-
-    if patient_id is not None and reservation.patient_id != patient_id:
-        return False, {"message": "Brak uprawnień do przełożenia tej wizyty."}
-    if therapist_id is not None and therapist.therapist_id != therapist_id:
-        return False, {"message": "Wizyta nie należy do wybranego terapeuty."}
-
-    target_year = year if year is not None else reservation.start_at.year
-    target_month = month if month is not None and (1 <= month <= 12) else reservation.start_at.month
-
-    cal_data = build_patient_booking_calendar(
-        therapist=therapist,
-        specialization=specialization,
-        year=target_year,
-        month=target_month,
-        selected_day_str=None,
-        exclude_reservation_id=reservation.reservation_id,
-    )
-
-    current_date_iso = reservation.start_at.date().isoformat()
-    current_start_str = reservation.start_at.strftime("%H:%M")
-    current_weekday = POLISH_WEEKDAYS[reservation.start_at.weekday()]
-    current_when_label = (
-        f"{current_weekday}, {reservation.start_at.strftime('%d.%m.%Y')} "
-        f"({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')})"
-    )
-
-    serialized_weeks: list[list[dict[str, Any] | None]] = []
-    for week in cal_data["weeks"]:
-        s_week: list[dict[str, Any] | None] = []
-        for day in week:
-            if day is None:
-                s_week.append(None)
-                continue
-
-            # Oznaczamy obecny termin wizyty, aby użytkownik nie wybrał identycznej godziny
-            slots_out = []
-            for slot in day["free_slots"]:
-                is_current_slot = (
-                    day["iso"] == current_date_iso and slot["start"] == current_start_str
-                )
-                slots_out.append(
-                    {
-                        "start": slot["start"],
-                        "end": slot["end"],
-                        "label": slot["label"],
-                        "is_current": is_current_slot,
-                    }
-                )
-
-            selectable_slots_count = sum(1 for s in slots_out if not s["is_current"])
-            is_clickable = day["is_clickable"] and selectable_slots_count > 0
-
-            s_week.append(
-                {
-                    "iso": day["iso"],
-                    "full_label": day["full_label"],
-                    "day_number": day["day_number"],
-                    "color_status": day["color_status"],
-                    "status_label": day["status_label"],
-                    "is_clickable": is_clickable,
-                    "is_current_visit_day": day["iso"] == current_date_iso,
-                    "free_slots": slots_out,
-                }
-            )
-        serialized_weeks.append(s_week)
-
-    patient_name = (
-        reservation.patient.user.full_name
-        if reservation.patient and reservation.patient.user
-        else f"Pacjent #{reservation.patient_id}"
-    )
-
-    return True, {
-        "reservation_id": reservation.reservation_id,
-        "therapist_name": therapist.user.full_name,
-        "patient_name": patient_name,
-        "specialization_name": specialization.name,
-        "current_date_iso": current_date_iso,
-        "current_start_str": current_start_str,
-        "current_when_label": current_when_label,
-        "year": cal_data["year"],
-        "month": cal_data["month"],
-        "month_name": cal_data["month_name"],
-        "can_go_prev": cal_data["can_go_prev"],
-        "can_go_next": cal_data["can_go_next"],
-        "prev_year": cal_data["prev_year"],
-        "prev_month": cal_data["prev_month"],
-        "next_year": cal_data["next_year"],
-        "next_month": cal_data["next_month"],
-        "duration_minutes": cal_data["duration_minutes"],
-        "weeks": serialized_weeks,
-    }
-
-
 def reschedule_confirmed_reservation(
     reservation_id: int,
     new_work_date_str: str,
@@ -980,8 +848,8 @@ def reschedule_confirmed_reservation(
     """
     Przekłada potwierdzoną wizytę (CONFIRMED) na nowy dzień i godzinę z zachowaniem
     dotychczasowego statusu płatności i ceny konsultacji.
-    Najpierw weryfikuje i blokuje nowy termin — jeśli jest niedostępny, wykonuje rollback
-    i pozostawia dotychczasowy termin wizyty bez zmian.
+    Najpierw sprawdza i blokuje nowy termin — jeśli jest zajęty lub niedostępny,
+    wykonuje rollback i pozostawia dotychczasowy termin wizyty bez zmian.
     """
     try:
         new_work_date = date.fromisoformat(new_work_date_str.strip())
@@ -1043,7 +911,7 @@ def reschedule_confirmed_reservation(
         return (
             False,
             f"Przełożenie wizyty nie powiodło się — dzień {new_work_date.strftime('%d.%m.%Y')} ({day_off.name}) jest wolny od pracy. "
-            f"Twój dotychczasowy termin ({old_label}) pozostał bez zmian. Możesz spróbować wybrać inny dzień.",
+            f"Dotychczasowy termin ({old_label}) pozostał bez zmian. Możesz spróbować wybrać inny dzień.",
         )
 
     duration = reservation.end_at - reservation.start_at
@@ -1069,8 +937,8 @@ def reschedule_confirmed_reservation(
         db.session.rollback()
         return (
             False,
-            f"Przełożenie wizyty nie powiodło się — wybrana godzina nie mieści się już w aktualnym grafiku pracy terapeuty. "
-            f"Twój dotychczasowy termin ({old_label}) pozostał bez zmian. Możesz spróbować wybrać inną godzinę.",
+            f"Przełożenie wizyty nie powiodło się — wybrana godzina nie mieści się już w grafiku pracy terapeuty. "
+            f"Dotychczasowy termin ({old_label}) pozostał bez zmian. Możesz spróbować wybrać inną godzinę.",
         )
 
     release_expired_pending_reservations(commit=False)
@@ -1092,7 +960,7 @@ def reschedule_confirmed_reservation(
         return (
             False,
             f"Przełożenie wizyty nie powiodło się, ponieważ wybrany termin został już w międzyczasie zajęty. "
-            f"Twój dotychczasowy termin ({old_label}) pozostał bez zmian — możesz spróbować przełożyć wizytę na inną godzinę.",
+            f"Dotychczasowy termin ({old_label}) pozostał bez zmian — możesz spróbować przełożyć wizytę ponownie.",
         )
 
     overlapping_patient_visit = db.session.scalars(

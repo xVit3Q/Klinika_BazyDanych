@@ -1,0 +1,265 @@
+/* ==========================================================================
+   STYLE PROFILI (PACJENT, TERAPEUTA, ADMIN), ZAPISÓW ORAZ PRZEKŁADANIA WIZYT
+   ========================================================================== */
+
+/* --- Siatka i kafelki danych profilowych --- */
+.profile-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+    gap: 1rem;
+    margin-top: 0.75rem;
+}
+
+.profile-field-box {
+    background: #f8fafc;
+    border: 1px solid #e2e8f0;
+    border-radius: 10px;
+    padding: 0.9rem 1.05rem;
+    display: flex;
+    flex-direction: column;
+    gap: 0.4rem;
+}
+
+.profile-field-label {
+    font-size: 0.82rem;
+    font-weight: 600;
+    color: #64748b;
+    text-transform: uppercase;
+    letter-spacing: 0.02em;
+}
+
+.profile-field-value {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #0f172a;
+}
+
+.profile-field-readonly {
+    font-size: 1rem;
+    font-weight: 500;
+    color: #334155;
+    background: #eef2f6;
+    padding: 0.45rem 0.7rem;
+    border-radius: 6px;
+    border: 1px solid #cbd5e1;
+}
+
+.profile-field-balance {
+    font-size: 1.35rem;
+    font-weight: 700;
+    color: #0f766e;
+    background: #f0fdfa;
+    border: 1px solid #99f6e4;
+    padding: 0.45rem 0.75rem;
+    border-radius: 8px;
+    display: inline-block;
+    width: fit-content;
+}
+
+.profile-actions-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 0.75rem;
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid #e2e8f0;
+}
+
+/* --- Pigułki specjalizacji w profilach --- */
+.spec-badges-list {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+.spec-pill-tag {
+    display: inline-flex;
+    align-items: center;
+    padding: 0.35rem 0.8rem;
+    border-radius: 999px;
+    background: #eff6ff;
+    color: #1d4ed8;
+    border: 1px solid #bfdbfe;
+    font-size: 0.88rem;
+    font-weight: 600;
+}
+
+/* --- Tabela historii transakcji w profilach --- */
+.tx-amount-plus {
+    color: #15803d;
+    font-weight: 700;
+}
+
+.tx-amount-minus {
+    color: #b91c1c;
+    font-weight: 700;
+}
+
+.row-failed-tx {
+    background-color: #fef2f2;
+    opacity: 0.88;
+}
+
+/* --- Linki i przyciski akcji w tabelach wizyt --- */
+.therapist-link {
+    color: #1d4ed8;
+    font-weight: 600;
+    text-decoration: none;
+    border-bottom: 1px dashed #93c5fd;
+    transition: color 0.15s ease, border-color 0.15s ease;
+}
+
+.therapist-link:hover {
+    color: #1e3a8a;
+    border-bottom-color: #1e3a8a;
+}
+
+.action-buttons-nowrap {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    white-space: nowrap;
+}
+
+.action-buttons-nowrap form {
+    margin: 0;
+    display: inline-flex;
+}
+
+.empty-visits-box {
+    text-align: center;
+    padding: 2rem 1rem;
+    background: #f8fafc;
+    border: 1px dashed #cbd5e1;
+    border-radius: 10px;
+}
+
+.empty-visits-text {
+    color: #64748b;
+    font-size: 1rem;
+    margin-bottom: 0.9rem;
+}
+
+.pending-hold-card {
+    border-left: 4px solid #f59e0b;
+    background: #fffbeb;
+}
+
+.hold-countdown-badge {
+    display: inline-block;
+    padding: 0.25rem 0.6rem;
+    border-radius: 6px;
+    background: #fef3c7;
+    color: #92400e;
+    border: 1px solid #fcd34d;
+    font-weight: 700;
+    font-variant-numeric: tabular-nums;
+}
+
+/* --- Kafelki zapisów na wizytę (wybór specjalizacji i terapeuty) --- */
+.spec-cards-grid,
+.therapist-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+    gap: 1rem;
+    margin-top: 1rem;
+}
+
+.spec-card,
+.therapist-card {
+    background: #ffffff;
+    border: 1px solid #e2e8f0;
+    border-radius: 12px;
+    padding: 1.15rem;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 0.85rem;
+    transition: border-color 0.15s ease, box-shadow 0.15s ease, transform 0.15s ease;
+}
+
+.spec-card:hover,
+.therapist-card:hover {
+    border-color: #93c5fd;
+    box-shadow: 0 6px 18px rgba(15, 23, 42, 0.06);
+    transform: translateY(-1px);
+}
+
+.spec-card.is-selected {
+    border: 2px solid #2563eb;
+    background: #eff6ff;
+}
+
+.therapist-card-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: flex-start;
+    gap: 0.75rem;
+}
+
+.therapist-card-meta {
+    display: flex;
+    flex-direction: column;
+    gap: 0.35rem;
+    font-size: 0.92rem;
+    color: #475569;
+}
+
+.therapist-card-actions {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 0.5rem;
+    margin-top: 0.25rem;
+}
+
+/* --- Dedykowana strona przekładania terminu wizyty --- */
+.reschedule-current-box {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    background: #f0f9ff;
+    border: 1px solid #bae6fd;
+    border-left: 4px solid #0284c7;
+    border-radius: 10px;
+    padding: 0.95rem 1.15rem;
+    margin-top: 0.75rem;
+}
+
+.reschedule-current-meta {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1.25rem;
+    font-size: 0.95rem;
+    color: #0f172a;
+}
+
+.slot-current-disabled {
+    opacity: 0.55;
+    cursor: not-allowed !important;
+    background: #e2e8f0 !important;
+    color: #475569 !important;
+    border-color: #cbd5e1 !important;
+}
+
+.reschedule-confirm-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1.25rem;
+    padding: 1rem 1.15rem;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+}
+
+.reschedule-confirm-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+}

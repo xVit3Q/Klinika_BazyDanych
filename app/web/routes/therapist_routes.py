@@ -2,7 +2,7 @@ from datetime import date
 from decimal import Decimal
 import re
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 
@@ -321,33 +321,128 @@ def reschedule_calendar_data(reservation_id: int):
     return jsonify({"ok": ok, **payload}), (200 if ok else 400)
 
 
-@therapist_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["POST"])
+@therapist_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["GET", "POST"])
 @login_required
 @role_required("therapist")
 def reschedule_reservation_route(reservation_id: int):
-    """Przekłada potwierdzoną wizytę pacjenta w panelu terapeuty."""
-    from app.web.services.booking_service import reschedule_confirmed_reservation
+    """Podstrona przełożenia potwierdzonej wizyty pacjenta w panelu terapeuty."""
+    from decimal import Decimal
+    from app.database.models import Reservation, TherapistSpecialization
+    from app.web.services.booking_service import (
+        build_patient_booking_calendar,
+        reschedule_confirmed_reservation,
+    )
+    from app.web.services.schedule_service import POLISH_WEEKDAYS
+
+    try:
+        from app.clinic_settings import CALENDAR_UI_TABLE
+    except ImportError:
+        CALENDAR_UI_TABLE = {}
 
     therapist = current_user.therapist
     if therapist is None:
         return redirect(url_for("auth.login"))
 
-    work_date_str = request.form.get("work_date", "").strip()
-    start_time_str = request.form.get("start_time", "").strip()
+    if request.method == "POST":
+        work_date_str = request.form.get("work_date", "").strip()
+        start_time_str = request.form.get("start_time", "").strip()
 
-    try:
-        ok, msg = reschedule_confirmed_reservation(
-            reservation_id=reservation_id,
-            new_work_date_str=work_date_str,
-            new_start_time_str=start_time_str,
-            therapist_id=therapist.therapist_id,
+        try:
+            ok, msg = reschedule_confirmed_reservation(
+                reservation_id=reservation_id,
+                new_work_date_str=work_date_str,
+                new_start_time_str=start_time_str,
+                therapist_id=therapist.therapist_id,
+            )
+            if ok:
+                flash(msg, "success")
+                return redirect(url_for("therapist.dashboard", tab="visits"))
+            flash(msg, "danger")
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash(
+                "Wystąpił błąd bazy danych podczas przekładania wizyty. Dotychczasowy termin pozostał bez zmian.",
+                "danger",
+            )
+
+        return redirect(
+            url_for(
+                "therapist.reschedule_reservation_route",
+                reservation_id=reservation_id,
+                day=work_date_str or None,
+            )
         )
-        flash(msg, "success" if ok else "danger")
-    except SQLAlchemyError:
-        db.session.rollback()
-        flash("Wystąpił błąd bazy danych podczas przekładania wizyty.", "danger")
 
-    return redirect(url_for("therapist.dashboard", tab="visits"))
+    now = datetime.now()
+    reservation = db.session.scalars(
+        db.select(Reservation)
+        .join(
+            TherapistSpecialization,
+            Reservation.therapist_specialization_id == TherapistSpecialization.therapist_specialization_id,
+        )
+        .where(
+            Reservation.reservation_id == reservation_id,
+            TherapistSpecialization.therapist_id == therapist.therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+        )
+        .options(
+            joinedload(Reservation.patient),
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+            joinedload(Reservation.payments),
+        )
+    ).unique().first()
+
+    if reservation is None or reservation.start_at <= now:
+        flash("Nie znaleziono aktywnej nadchodzącej wizyty do przełożenia.", "warning")
+        return redirect(url_for("therapist.dashboard", tab="visits"))
+
+    specialization = reservation.therapist_specialization.specialization
+    year = request.args.get("year", default=reservation.start_at.year, type=int)
+    month = request.args.get("month", default=reservation.start_at.month, type=int)
+    if not (1 <= month <= 12):
+        month = reservation.start_at.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    calendar_data = build_patient_booking_calendar(
+        therapist=therapist,
+        specialization=specialization,
+        year=year,
+        month=month,
+        selected_day_str=selected_day,
+        exclude_reservation_id=reservation.reservation_id,
+    )
+
+    paid_online = any(p.status == "PAID" for p in reservation.payments)
+    weekday_name = POLISH_WEEKDAYS[reservation.start_at.weekday()]
+    patient_name = (
+        reservation.patient.user.full_name
+        if reservation.patient and reservation.patient.user
+        else f"Pacjent #{reservation.patient_id}"
+    )
+
+    visit_info = {
+        "reservation_id": reservation.reservation_id,
+        "day_label": f"{weekday_name}, {reservation.start_at.strftime('%d.%m.%Y')}",
+        "time_label": f"{reservation.start_at.strftime('%H:%M')} – {reservation.end_at.strftime('%H:%M')}",
+        "current_date_iso": reservation.start_at.date().isoformat(),
+        "current_start_str": reservation.start_at.strftime("%H:%M"),
+        "patient_name": patient_name,
+        "specialization_name": specialization.name,
+        "price_formatted": f"{Decimal(reservation.price_at_booking):.2f} PLN",
+        "payment_badge": "Opłacono online" if paid_online else "Płatność na miejscu",
+    }
+
+    return render_template(
+        "therapist/reschedule.html",
+        therapist=therapist,
+        visit=visit_info,
+        calendar_data=calendar_data,
+        calendar_ui=CALENDAR_UI_TABLE,
+        is_admin_preview=False,
+    )
 
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required
