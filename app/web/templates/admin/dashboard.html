@@ -129,4 +129,36 @@ document.addEventListener("DOMContentLoaded", function () {
     setInterval(refreshDiagnostics, 5000);
 });
 </script>
+<section class="card">
+    <h2>Raport obłożenia i przychodów terapeutów</h2>
+
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Terapeuta</th>
+                <th>Specjalizacja</th>
+                <th>Liczba opłaconych wizyt</th>
+                <th>Łączny przychód</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% if revenue_summary %}
+                {% for row in revenue_summary %}
+                    <tr>
+                        <td><strong>{{ row.first_name }} {{ row.last_name }}</strong></td>
+                        <td>{{ row.specialization_name }}</td>
+                        <td>{{ row.confirmed_visits_count }}</td>
+                        <td>{{ "%.2f"|format(row.total_revenue|float) }} PLN</td>
+                    </tr>
+                {% endfor %}
+            {% else %}
+                <tr>
+                    <td colspan="4" class="table-empty-cell">
+                        Brak opłaconych wizyt spełniających kryteria widoku analitycznego.
+                    </td>
+                </tr>
+            {% endif %}
+        </tbody>
+    </table>
+</section>
 {% endblock %}

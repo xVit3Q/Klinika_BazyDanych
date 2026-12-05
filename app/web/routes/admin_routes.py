@@ -4,6 +4,7 @@ import os
 
 from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
+from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
@@ -104,9 +105,40 @@ def _resolve_specialization_price(spec: Specialization) -> Decimal:
 @login_required
 @role_required("admin")
 def dashboard():
-    """Główny widok panelu administratora wraz ze statusem bazy danych."""
+    """Główny widok panelu administratora wraz ze statusem bazy danych i raportem z widoku SQL."""
     diagnostics = get_system_diagnostics()
-    return render_template("admin/dashboard.html", diagnostics=diagnostics)
+
+    revenue_summary = []
+    try:
+        revenue_summary = (
+            db.session.execute(
+                text("SELECT * FROM v_therapist_revenue_summary ORDER BY total_revenue DESC")
+            )
+            .mappings()
+            .all()
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        try:
+            from app.database.sql_objects import create_sql_views_and_procedures
+
+            create_sql_views_and_procedures()
+            revenue_summary = (
+                db.session.execute(
+                    text("SELECT * FROM v_therapist_revenue_summary ORDER BY total_revenue DESC")
+                )
+                .mappings()
+                .all()
+            )
+        except SQLAlchemyError:
+            db.session.rollback()
+            revenue_summary = []
+
+    return render_template(
+        "admin/dashboard.html",
+        diagnostics=diagnostics,
+        revenue_summary=revenue_summary,
+    )
 
 
 @admin_bp.route("/health")

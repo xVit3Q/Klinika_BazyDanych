@@ -3,7 +3,8 @@ from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any
 
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, or_, text
+from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import (
@@ -67,35 +68,37 @@ POLISH_WEEKDAYS = [
 def release_expired_pending_reservations(commit: bool = True) -> int:
     """
     Automatycznie zwalnia wszystkie niepotwierdzone rezerwacje PENDING,
-    których 15-minutowy limit czasu (hold_expires_at) już minął.
+    których 15-minutowy limit czasu (hold_expires_at) już minął,
+    wywołując procedurę składowaną `expire_unpaid_reservations()` w bazie danych.
     """
     now = datetime.now()
-    expired_list = db.session.scalars(
-        db.select(Reservation).where(
-            Reservation.is_active.is_(True),
-            Reservation.status == "PENDING",
-            Reservation.hold_expires_at.is_not(None),
-            Reservation.hold_expires_at <= now,
+    expired_count = (
+        db.session.scalar(
+            db.select(db.func.count(Reservation.reservation_id)).where(
+                Reservation.is_active.is_(True),
+                Reservation.status == "PENDING",
+                Reservation.hold_expires_at.is_not(None),
+                Reservation.hold_expires_at <= now,
+            )
         )
-    ).all()
+        or 0
+    )
 
-    if not expired_list:
+    if expired_count == 0:
         return 0
 
-    for res in expired_list:
-        res.status = "CANCELLED"
-        res.is_active = False
-        res.cancelled_at = now
-        res.cancellation_reason = "Czas 15 minut na opłacenie rezerwacji upłynął."
-        for p in res.payments:
-            if p.status == "PENDING":
-                p.status = "CANCELLED"
-                p.is_code_used = True
-                p.is_active = False
+    try:
+        db.session.execute(text("CALL expire_unpaid_reservations()"))
+    except SQLAlchemyError:
+        from app.database.sql_objects import create_sql_views_and_procedures
 
+        create_sql_views_and_procedures()
+        db.session.execute(text("CALL expire_unpaid_reservations()"))
+
+    db.session.expire_all()
     if commit:
         db.session.commit()
-    return len(expired_list)
+    return int(expired_count)
 
 
 def _blocking_reservation_sql_filter(now: datetime):
@@ -344,6 +347,7 @@ def clear_therapist_schedule_for_days(
     if skipped_with_visits:
         msg += f" Pominięto dni z wizytami: {', '.join(skipped_with_visits)}."
     return True, msg
+
 
 def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]:
     """

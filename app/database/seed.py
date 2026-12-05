@@ -807,6 +807,12 @@ def run_init(only_admin: bool = False) -> None:
         except ImportError:
             pass
 
+        # 3b. Widok analityczny oraz procedura składowana SQL
+        from app.database.sql_objects import create_sql_views_and_procedures
+
+        create_sql_views_and_procedures()
+        print("[OK] Utworzono widok 'v_therapist_revenue_summary' oraz procedurę 'expire_unpaid_reservations'.")
+
         # 4. Dane przykładowe (jeśli nie wybrano --only-admin)
         if not only_admin:
             seed_sample_data(specializations)
