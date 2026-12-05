@@ -1,296 +1,731 @@
-from datetime import date
+import calendar
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 import re
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
+from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
+from sqlalchemy.orm import joinedload
 
-from app.clinic_settings import CLINIC_SCHEDULE_TABLE, SPECIALIZATIONS_TABLE
+from app.clinic_settings import CLINIC_SCHEDULE_TABLE, get_specialization_config
 from app.database import db
+from app.database.models import (
+    Payment,
+    Reservation,
+    Schedule,
+    Therapist,
+    TherapistSpecialization,
+)
 from app.web import role_required
-from app.web.forms.admin_forms import ManageScheduleForm
-from app.web.services.holiday_service import get_day_off_entry
-from app.web.services.payment_service import (
-    ensure_therapist_wallet_ready,
-    get_therapist_wallet_transactions,
-    settle_on_site_payment,
+from app.web.services.booking_service import (
+    build_patient_booking_calendar,
+    reschedule_confirmed_reservation,
 )
+from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
+from app.web.services.payment_service import refund_reservation_if_paid
 from app.web.services.schedule_service import (
-    build_therapist_dashboard_context,
-    build_therapist_month_calendar,
-    cancel_single_reservation,
-    cancel_therapist_day,
-    get_hour_choices,
-    get_today_schedule_constraints,
-    save_therapist_schedule_for_days,
+    POLISH_MONTHS,
+    POLISH_WEEKDAYS,
+    calculate_available_slots,
+    release_expired_pending_reservations,
 )
-from app.web.services.staff_service import get_therapist_by_id
 
-PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
+try:
+    from app.clinic_settings import CALENDAR_UI_TABLE
+except ImportError:
+    CALENDAR_UI_TABLE = {}
 
 therapist_bp = Blueprint("therapist", __name__, url_prefix="/therapist")
 
-
-def _get_logged_in_therapist():
-    if current_user.therapist is None:
-        return None
-    return get_therapist_by_id(current_user.therapist.therapist_id)
+PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
 
 
+def _format_visits_count_label(count: int) -> str:
+    """Zwraca poprawną odmianę liczby wizyt w języku polskim."""
+    if count == 1:
+        return "1 wizyta"
+    if 2 <= count % 10 <= 4 and not (12 <= count % 100 <= 14):
+        return f"{count} wizyty"
+    return f"{count} wizyt"
+
+
+def _active_blocking_filter(now: datetime):
+    """Filtr aktywnych rezerwacji (potwierdzonych lub oczekujących na płatność)."""
+    return and_(
+        Reservation.is_active.is_(True),
+        or_(
+            Reservation.status == "CONFIRMED",
+            and_(
+                Reservation.status == "PENDING",
+                Reservation.hold_expires_at.is_not(None),
+                Reservation.hold_expires_at > now,
+            ),
+        ),
+    )
+
+
+def _get_therapist_min_slot_minutes(therapist: Therapist) -> int:
+    """Wyznacza najkrótszy czas trwania konsultacji spośród aktywnych specjalizacji terapeuty."""
+    durations = []
+    for link in therapist.therapist_specializations:
+        if link.is_active and link.specialization and link.specialization.is_active:
+            cfg = get_specialization_config(link.specialization.name)
+            durations.append(int(cfg["duration_minutes"]))
+    return min(durations) if durations else 30
+
+
+def _build_upcoming_two_weeks(therapist_id: int) -> list[dict]:
+    """Buduje listę dni z najbliższych 14 dni wraz z nadchodzącymi wizytami terapeuty."""
+    release_expired_pending_reservations(commit=True)
+    now = datetime.now()
+    today = now.date()
+    end_date = today + timedelta(days=13)
+
+    window_start = datetime.combine(today, time.min)
+    window_end = datetime.combine(end_date, time.max)
+
+    reservations = list(
+        db.session.scalars(
+            db.select(Reservation)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                TherapistSpecialization.therapist_id == therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+                Reservation.end_at >= now,
+                Reservation.start_at >= window_start,
+                Reservation.start_at <= window_end,
+            )
+            .options(
+                joinedload(Reservation.patient),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.payments),
+            )
+            .order_by(Reservation.start_at.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    by_date: dict[date, list[Reservation]] = {}
+    for res in reservations:
+        by_date.setdefault(res.start_at.date(), []).append(res)
+
+    days_list: list[dict] = []
+    for offset in range(14):
+        day_obj = today + timedelta(days=offset)
+        day_visits = by_date.get(day_obj, [])
+        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
+        days_list.append(
+            {
+                "date": day_obj,
+                "iso": day_obj.isoformat(),
+                "header_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                "is_today": day_obj == today,
+                "visits": day_visits,
+                "visits_count": len(day_visits),
+                "visits_count_label": _format_visits_count_label(len(day_visits)),
+            }
+        )
+
+    return days_list
+
+
+def _build_completed_visits(therapist_id: int) -> list[dict]:
+    """Buduje listę zakończonych wizyt terapeuty wraz ze statusem płatności na miejscu."""
+    now = datetime.now()
+    reservations = list(
+        db.session.scalars(
+            db.select(Reservation)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                TherapistSpecialization.therapist_id == therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+                Reservation.end_at < now,
+            )
+            .options(
+                joinedload(Reservation.patient),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.payments),
+            )
+            .order_by(Reservation.start_at.desc())
+        )
+        .unique()
+        .all()
+    )
+
+    completed: list[dict] = []
+    for res in reservations:
+        paid_payment = next((p for p in res.payments if p.status == "PAID"), None)
+        if paid_payment is not None:
+            if paid_payment.method == "ON_SITE":
+                payment_status_label = "Opłacona na miejscu"
+            else:
+                payment_status_label = "Opłacona online"
+            payment_badge = "success"
+            can_settle_on_site = False
+        else:
+            payment_status_label = "Do rozliczenia na miejscu"
+            payment_badge = "warning"
+            can_settle_on_site = True
+
+        day_obj = res.start_at.date()
+        weekday_name = POLISH_WEEKDAYS[day_obj.weekday()]
+        patient_name = (
+            res.patient.user.full_name
+            if res.patient and res.patient.user
+            else f"Pacjent #{res.patient_id}"
+        )
+        spec_name = (
+            res.therapist_specialization.specialization.name
+            if res.therapist_specialization and res.therapist_specialization.specialization
+            else ""
+        )
+
+        completed.append(
+            {
+                "reservation_id": res.reservation_id,
+                "day_label": f"{weekday_name}, {day_obj.strftime('%d.%m.%Y')}",
+                "time_label": f"{res.start_at.strftime('%H:%M')} – {res.end_at.strftime('%H:%M')}",
+                "patient_name": patient_name,
+                "specialization_name": spec_name,
+                "price_formatted": f"{Decimal(res.price_at_booking):.2f} PLN",
+                "payment_badge": payment_badge,
+                "payment_status_label": payment_status_label,
+                "can_settle_on_site": can_settle_on_site,
+            }
+        )
+
+    return completed
+
+
+def _build_therapist_schedule_calendar(
+    therapist: Therapist,
+    year: int,
+    month: int,
+    selected_day_str: str | None = None,
+) -> dict:
+    """Buduje interaktywny kalendarz grafiku pracy terapeuty na zakładce 'Mój grafik'."""
+    release_expired_pending_reservations(commit=True)
+    now = datetime.now()
+    today = now.date()
+
+    min_year, min_month = today.year - 1, 1
+    max_year, max_month = today.year + 2, 12
+    if (year, month) < (min_year, min_month):
+        year, month = min_year, min_month
+    elif (year, month) > (max_year, max_month):
+        year, month = max_year, max_month
+
+    can_go_prev = (year, month) > (min_year, min_month)
+    can_go_next = (year, month) < (max_year, max_month)
+
+    month_start = datetime(year, month, 1, 0, 0, 0)
+    last_day_num = calendar.monthrange(year, month)[1]
+    month_end = datetime(year, month, last_day_num, 23, 59, 59)
+
+    days_off_by_date = get_days_off_map(
+        month_start.date(),
+        month_end.date(),
+        therapist_id=therapist.therapist_id,
+    )
+
+    schedules = list(
+        db.session.scalars(
+            db.select(Schedule)
+            .where(
+                Schedule.therapist_id == therapist.therapist_id,
+                Schedule.is_active.is_(True),
+                Schedule.start_at >= month_start,
+                Schedule.start_at <= month_end,
+            )
+            .order_by(Schedule.start_at.asc())
+        ).all()
+    )
+
+    reservations = list(
+        db.session.scalars(
+            db.select(Reservation)
+            .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+            .where(
+                Schedule.therapist_id == therapist.therapist_id,
+                _active_blocking_filter(now),
+                Reservation.start_at >= month_start,
+                Reservation.start_at <= month_end,
+            )
+            .options(
+                joinedload(Reservation.patient),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.payments),
+            )
+            .order_by(Reservation.start_at.asc())
+        )
+        .unique()
+        .all()
+    )
+
+    schedules_by_date: dict[date, list[Schedule]] = {}
+    for s in schedules:
+        schedules_by_date.setdefault(s.start_at.date(), []).append(s)
+
+    reservations_by_date: dict[date, list[Reservation]] = {}
+    for r in reservations:
+        reservations_by_date.setdefault(r.start_at.date(), []).append(r)
+
+    min_slot_minutes = _get_therapist_min_slot_minutes(therapist)
+    cal = calendar.Calendar(firstweekday=0)
+    weeks_data: list[list[dict | None]] = []
+
+    for week in cal.monthdatescalendar(year, month):
+        week_row: list[dict | None] = []
+        for day_obj in week:
+            if day_obj.month != month:
+                week_row.append(None)
+                continue
+
+            day_off = days_off_by_date.get(day_obj)
+            day_schedules = schedules_by_date.get(day_obj, [])
+            day_reservations = reservations_by_date.get(day_obj, [])
+            shifts_labels = [
+                f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
+                for s in day_schedules
+            ]
+
+            if day_off is not None:
+                color_status = "red"
+                status_label = day_off.name
+                is_clickable = False
+            elif not day_schedules:
+                color_status = "none"
+                status_label = "Brak dyżuru"
+                is_clickable = True
+            else:
+                free_slots = calculate_available_slots(
+                    day_schedules, day_reservations, min_slot_minutes
+                )
+                if len(free_slots) == 0 and len(day_reservations) > 0:
+                    color_status = "navy"
+                    status_label = f"Brak wolnych miejsc ({len(day_reservations)})"
+                    is_clickable = True
+                elif len(day_reservations) > 0:
+                    color_status = "blue"
+                    status_label = f"Wizyty: {len(day_reservations)}"
+                    is_clickable = True
+                else:
+                    color_status = "green"
+                    status_label = "Wolny grafik"
+                    is_clickable = True
+
+            week_row.append(
+                {
+                    "iso": day_obj.isoformat(),
+                    "day_number": day_obj.day,
+                    "color_status": color_status,
+                    "status_label": status_label,
+                    "shifts": shifts_labels,
+                    "is_clickable": is_clickable,
+                }
+            )
+        weeks_data.append(week_row)
+
+    selected_day_info: dict | None = None
+    if selected_day_str:
+        try:
+            target_date = date.fromisoformat(selected_day_str)
+            target_day_off = get_day_off_entry(
+                target_date, therapist_id=therapist.therapist_id
+            )
+            if target_day_off is None:
+                t_start = datetime.combine(target_date, time.min)
+                t_end = datetime.combine(target_date, time.max)
+
+                t_schedules = list(
+                    db.session.scalars(
+                        db.select(Schedule)
+                        .where(
+                            Schedule.therapist_id == therapist.therapist_id,
+                            Schedule.is_active.is_(True),
+                            Schedule.start_at >= t_start,
+                            Schedule.start_at <= t_end,
+                        )
+                        .order_by(Schedule.start_at.asc())
+                    ).all()
+                )
+
+                t_reservations = list(
+                    db.session.scalars(
+                        db.select(Reservation)
+                        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+                        .where(
+                            Schedule.therapist_id == therapist.therapist_id,
+                            Reservation.is_active.is_(True),
+                            Reservation.status == "CONFIRMED",
+                            Reservation.start_at >= t_start,
+                            Reservation.start_at <= t_end,
+                        )
+                        .options(
+                            joinedload(Reservation.patient),
+                            joinedload(Reservation.therapist_specialization).joinedload(
+                                TherapistSpecialization.specialization
+                            ),
+                            joinedload(Reservation.payments),
+                        )
+                        .order_by(Reservation.start_at.asc())
+                    )
+                    .unique()
+                    .all()
+                )
+
+                prev_day = target_date - timedelta(days=1)
+                next_day = target_date + timedelta(days=1)
+                weekday_name = POLISH_WEEKDAYS[target_date.weekday()]
+                is_past = target_date < today
+
+                selected_day_info = {
+                    "iso": target_date.isoformat(),
+                    "display_label": f"{weekday_name}, {target_date.strftime('%d.%m.%Y')}",
+                    "shifts": [
+                        f"{s.start_at.strftime('%H:%M')}–{s.end_at.strftime('%H:%M')}"
+                        for s in t_schedules
+                    ],
+                    "reservations": t_reservations,
+                    "is_past": is_past,
+                    "is_holiday": False,
+                    "can_cancel_day": (not is_past) and bool(t_schedules),
+                    "can_go_prev_day": prev_day.year >= min_year,
+                    "prev_iso": prev_day.isoformat(),
+                    "prev_year": prev_day.year,
+                    "prev_month": prev_day.month,
+                    "can_go_next_day": next_day.year <= max_year,
+                    "next_iso": next_day.isoformat(),
+                    "next_year": next_day.year,
+                    "next_month": next_day.month,
+                }
+        except ValueError:
+            selected_day_info = None
+
+    prev_year, prev_month = (year - 1, 12) if month == 1 else (year, month - 1)
+    next_year, next_month = (year + 1, 1) if month == 12 else (year, month + 1)
+
+    return {
+        "year": year,
+        "month": month,
+        "month_name": POLISH_MONTHS[month],
+        "can_go_prev": can_go_prev,
+        "can_go_next": can_go_next,
+        "prev_year": prev_year,
+        "prev_month": prev_month,
+        "next_year": next_year,
+        "next_month": next_month,
+        "weeks": weeks_data,
+        "selected_day": selected_day_info,
+    }
+
+
+# ==============================================================================
+# 1. GŁÓWNY PANEL TERAPEUTY (NADCHODZĄCE / ZAKOŃCZONE WIZYTY / MÓJ GRAFIK)
+# ==============================================================================
 @therapist_bp.route("/")
 @login_required
 @role_required("therapist")
 def dashboard():
-    """
-    Główny panel terapeuty:
-    - 'visits': nadchodzące wizyty (14 dni) z opcją odwołania (pełny zwrot pacjentowi)
-    - 'completed': zakończone wizyty + rozliczanie płatności na miejscu
-    - 'schedule': interaktywny kalendarz grafiku i zarządzanie dniami
-    """
-    therapist = _get_logged_in_therapist()
+    """Główny widok panelu terapeuty z zakładkami wizyt oraz grafiku pracy."""
+    therapist = current_user.therapist
     if therapist is None:
-        flash("Nie znaleziono aktywnego profilu terapeuty.", "danger")
+        flash("Nie znaleziono przypisanego profilu terapeuty.", "warning")
         return redirect(url_for("auth.login"))
 
-    return render_template(
-        "therapist/dashboard.html",
-        **build_therapist_dashboard_context(therapist, is_admin_preview=False),
-    )
-
-
-@therapist_bp.route("/profile", methods=["GET", "POST"])
-@login_required
-@role_required("therapist")
-def profile():
-    """
-    Profil terapeuty:
-    - Imię, nazwisko oraz telefon kontaktowy (edytowalne przez terapeutę)
-    - E-mail/login konta, numer licencji PWZ, specjalizacje i saldo (tylko do odczytu)
-    - Historia transakcji związanych z wizytami
-    """
-    therapist = _get_logged_in_therapist()
-    if therapist is None:
-        flash("Nie znaleziono aktywnego profilu terapeuty.", "danger")
-        return redirect(url_for("auth.login"))
-
-    ensure_therapist_wallet_ready(therapist.therapist_id)
-
-    if request.method == "POST":
-        raw_first = request.form.get("first_name", "").strip()
-        raw_last = request.form.get("last_name", "").strip()
-        raw_phone = request.form.get("phone_number", "").strip()
-
-        if not raw_first or not raw_last:
-            flash("Imię oraz nazwisko terapeuty nie mogą być puste.", "danger")
-            return redirect(url_for("therapist.profile", edit="1"))
-
-        if len(raw_first) > 100 or len(raw_last) > 100:
-            flash("Imię i nazwisko mogą zawierać maksymalnie 100 znaków.", "danger")
-            return redirect(url_for("therapist.profile", edit="1"))
-
-        if raw_phone:
-            if not PHONE_PATTERN.match(raw_phone):
-                flash(
-                    "Nieprawidłowy format numeru telefonu (użyj 7–20 cyfr, opcjonalnie ze znakiem + lub spacjami).",
-                    "danger",
-                )
-                return redirect(url_for("therapist.profile", edit="1"))
-            cleaned_phone = raw_phone
-        else:
-            cleaned_phone = None
-
-        try:
-            therapist.user.first_name = raw_first
-            therapist.user.last_name = raw_last
-            therapist.phone_number = cleaned_phone
-            db.session.commit()
-            flash("Zapisano zmiany w danych profilu terapeuty.", "success")
-            return redirect(url_for("therapist.profile"))
-        except SQLAlchemyError:
-            db.session.rollback()
-            flash("Wystąpił błąd bazy danych podczas zapisywania zmian.", "danger")
-            return redirect(url_for("therapist.profile", edit="1"))
-
-    active_specializations = [
-        {
-            "name": link.specialization.name,
-            "price": f"{Decimal(link.price):.2f} PLN",
-        }
-        for link in therapist.therapist_specializations
-        if link.is_active and link.specialization and link.specialization.is_active
-    ]
-
-    transactions = get_therapist_wallet_transactions(therapist.therapist_id)
-    start_in_edit_mode = request.args.get("edit") == "1"
-
-    return render_template(
-        "therapist/profile.html",
-        therapist=therapist,
-        user=therapist.user,
-        wallet_balance=f"{Decimal(therapist.balance):.2f}",
-        active_specializations=active_specializations,
-        transactions=transactions,
-        start_in_edit_mode=start_in_edit_mode,
-    )
-
-
-@therapist_bp.route("/schedule/manage", methods=["GET", "POST"])
-@login_required
-@role_required("therapist")
-def manage_schedule():
-    """Ustawianie dostępnych godzin pracy terapeuty z blokadą minionych godzin i świąt."""
-    therapist = _get_logged_in_therapist()
-    if therapist is None:
-        return redirect(url_for("auth.login"))
+    active_tab = request.args.get("tab", "visits").strip()
+    if active_tab not in ("visits", "completed", "schedule"):
+        active_tab = "visits"
 
     today = date.today()
     year = request.args.get("year", default=today.year, type=int)
     month = request.args.get("month", default=today.month, type=int)
     if not (1 <= month <= 12):
         month = today.month
+    selected_day = request.args.get("day", default=None, type=str)
 
-    today_constraints = get_today_schedule_constraints()
-    hour_choices = get_hour_choices()
+    upcoming_week = []
+    completed_visits = []
+    calendar_data = None
 
-    form = ManageScheduleForm()
-    form.start_hour.choices = hour_choices[:-1]
-    form.end_hour.choices = hour_choices[1:]
-
-    if request.method == "GET":
-        default_start = CLINIC_SCHEDULE_TABLE["default_shift_start_hour"]
-        prefill_day = request.args.get("day", "").strip()
-        if prefill_day:
-            try:
-                parsed_prefill = date.fromisoformat(prefill_day)
-                is_day_off = (
-                    get_day_off_entry(parsed_prefill, therapist_id=therapist.therapist_id)
-                    is not None
-                )
-                if not is_day_off and (
-                    parsed_prefill > today
-                    or (parsed_prefill == today and today_constraints["can_schedule_today"])
-                ):
-                    form.selected_dates.data = prefill_day
-                    if parsed_prefill == today:
-                        default_start = max(
-                            default_start, today_constraints["earliest_today_start_hour"]
-                        )
-            except ValueError:
-                pass
-
-        form.start_hour.data = default_start
-        form.end_hour.data = max(
-            default_start + 1, CLINIC_SCHEDULE_TABLE["default_shift_end_hour"]
+    if active_tab == "visits":
+        upcoming_week = _build_upcoming_two_weeks(therapist.therapist_id)
+    elif active_tab == "completed":
+        completed_visits = _build_completed_visits(therapist.therapist_id)
+    else:
+        calendar_data = _build_therapist_schedule_calendar(
+            therapist=therapist,
+            year=year,
+            month=month,
+            selected_day_str=selected_day,
         )
 
-    if form.validate_on_submit():
-        selected_dates = form.parse_selected_dates()
+    return render_template(
+        "therapist/dashboard.html",
+        therapist=therapist,
+        active_tab=active_tab,
+        upcoming_week=upcoming_week,
+        completed_visits=completed_visits,
+        calendar_data=calendar_data,
+        is_admin_preview=False,
+    )
+
+
+# ==============================================================================
+# 2. ZARZĄDZANIE GRAFIKIEM PRACY TERAPEUTY
+# ==============================================================================
+@therapist_bp.route("/schedule/manage", methods=["GET", "POST"])
+@login_required
+@role_required("therapist")
+def manage_schedule():
+    """Widok dodawania i edycji godzin pracy terapeuty w wybranych dniach kalendarza."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    today = date.today()
+    year = request.values.get("year", default=today.year, type=int)
+    month = request.values.get("month", default=today.month, type=int)
+    if not (1 <= month <= 12):
+        month = today.month
+    selected_day = request.args.get("day", default=None, type=str)
+
+    if request.method == "POST":
+        raw_dates = request.form.getlist("work_dates")
+        if not raw_dates:
+            single_date = request.form.get("work_date", "").strip()
+            if single_date:
+                raw_dates = [d.strip() for d in single_date.split(",") if d.strip()]
+
+        action = request.form.get("action", "save").strip()
+        start_time_str = request.form.get("start_time", "").strip()
+        end_time_str = request.form.get("end_time", "").strip()
+
+        if not raw_dates:
+            flash("Wybierz co najmniej jeden dzień w kalendarzu.", "warning")
+            return redirect(url_for("therapist.manage_schedule", year=year, month=month))
+
         try:
-            ok, msg = save_therapist_schedule_for_days(
-                therapist_id=therapist.therapist_id,
-                selected_dates=selected_dates,
-                start_hour=form.start_hour.data,
-                end_hour=form.end_hour.data,
-            )
-            if ok:
-                flash(msg, "success")
-                first_date = min(selected_dates)
+            parsed_dates: list[date] = []
+            for d_str in raw_dates:
+                d_obj = date.fromisoformat(d_str)
+                if d_obj >= today:
+                    parsed_dates.append(d_obj)
+
+            if not parsed_dates:
+                flash("Nie można modyfikować grafiku dla dni, które już minęły.", "danger")
+                return redirect(url_for("therapist.manage_schedule", year=year, month=month))
+
+            if action == "clear":
+                removed_count = 0
+                for d_obj in parsed_dates:
+                    d_start = datetime.combine(d_obj, time.min)
+                    d_end = datetime.combine(d_obj, time.max)
+                    active_res = db.session.scalars(
+                        db.select(Reservation)
+                        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+                        .where(
+                            Schedule.therapist_id == therapist.therapist_id,
+                            Reservation.is_active.is_(True),
+                            Reservation.status.in_(["CONFIRMED", "PENDING"]),
+                            Reservation.start_at >= d_start,
+                            Reservation.start_at <= d_end,
+                        )
+                    ).first()
+                    if active_res is not None:
+                        flash(
+                            f"Dzień {d_obj.strftime('%d.%m.%Y')} zawiera aktywne rezerwacje — "
+                            f"użyj opcji 'Odwołaj cały dzień' w podglądzie grafiku.",
+                            "warning",
+                        )
+                        continue
+
+                    day_schedules = db.session.scalars(
+                        db.select(Schedule).where(
+                            Schedule.therapist_id == therapist.therapist_id,
+                            Schedule.is_active.is_(True),
+                            Schedule.start_at >= d_start,
+                            Schedule.start_at <= d_end,
+                        )
+                    ).all()
+                    for sch in day_schedules:
+                        sch.is_active = False
+                        removed_count += 1
+
+                db.session.commit()
+                if removed_count > 0:
+                    flash("Usunięto dyżury w wybranych wolnych dniach.", "success")
                 return redirect(
-                    url_for(
-                        "therapist.dashboard",
-                        tab="schedule",
-                        year=first_date.year,
-                        month=first_date.month,
-                        day=first_date.isoformat(),
+                    url_for("therapist.dashboard", tab="schedule", year=year, month=month)
+                )
+
+            sh, sm = map(int, start_time_str.split(":"))
+            eh, em = map(int, end_time_str.split(":"))
+            start_t = time(sh, sm)
+            end_t = time(eh, em)
+
+            if end_t <= start_t:
+                flash("Godzina zakończenia dyżuru musi być późniejsza niż rozpoczęcia.", "danger")
+                return redirect(url_for("therapist.manage_schedule", year=year, month=month))
+
+            saved_days = 0
+            for d_obj in parsed_dates:
+                day_off = get_day_off_entry(d_obj, therapist_id=therapist.therapist_id)
+                if day_off is not None:
+                    flash(
+                        f"Pominięto dzień {d_obj.strftime('%d.%m.%Y')} ({day_off.name} — dzień wolny od pracy).",
+                        "warning",
+                    )
+                    continue
+
+                shift_start = datetime.combine(d_obj, start_t)
+                shift_end = datetime.combine(d_obj, end_t)
+
+                overlapping = db.session.scalars(
+                    db.select(Schedule).where(
+                        Schedule.therapist_id == therapist.therapist_id,
+                        Schedule.is_active.is_(True),
+                        Schedule.start_at < shift_end,
+                        Schedule.end_at > shift_start,
+                    )
+                ).all()
+
+                for old_sch in overlapping:
+                    shift_start = min(shift_start, old_sch.start_at)
+                    shift_end = max(shift_end, old_sch.end_at)
+                    old_sch.is_active = False
+
+                db.session.add(
+                    Schedule(
+                        therapist_id=therapist.therapist_id,
+                        start_at=shift_start,
+                        end_at=shift_end,
+                        is_active=True,
                     )
                 )
-            flash(msg, "danger")
-        except SQLAlchemyError:
-            db.session.rollback()
-            flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
+                saved_days += 1
 
-    calendar_data = build_therapist_month_calendar(
+            db.session.commit()
+            if saved_days > 0:
+                flash(
+                    f"Zapisano grafik pracy dla {saved_days} {'dnia' if saved_days == 1 else 'dni'}.",
+                    "success",
+                )
+            return redirect(
+                url_for("therapist.dashboard", tab="schedule", year=year, month=month)
+            )
+        except (ValueError, SQLAlchemyError):
+            db.session.rollback()
+            flash("Wystąpił błąd podczas zapisywania grafiku pracy.", "danger")
+            return redirect(url_for("therapist.manage_schedule", year=year, month=month))
+
+    calendar_data = _build_therapist_schedule_calendar(
         therapist=therapist,
         year=year,
         month=month,
-        selected_day_str=None,
+        selected_day_str=selected_day,
     )
 
     return render_template(
         "therapist/manage_schedule.html",
         therapist=therapist,
-        form=form,
         calendar_data=calendar_data,
+        selected_day=selected_day,
+        today_iso=today.isoformat(),
         schedule_rules=CLINIC_SCHEDULE_TABLE,
-        specializations_table=SPECIALIZATIONS_TABLE,
-        today_constraints=today_constraints,
+        is_admin_preview=False,
     )
 
 
-@therapist_bp.route("/schedule/cancel-day", methods=["POST"])
-@login_required
-@role_required("therapist")
-def cancel_day_route():
-    """Odwołuje cały dzień pracy terapeuty i automatycznie zwraca środki opłaconym pacjentom."""
-    therapist = _get_logged_in_therapist()
-    if therapist is None:
-        return redirect(url_for("auth.login"))
-
-    work_date_str = request.form.get("work_date", "").strip()
-    try:
-        work_date = date.fromisoformat(work_date_str)
-    except ValueError:
-        flash("Nieprawidłowa data dnia do odwołania.", "danger")
-        return redirect(url_for("therapist.dashboard", tab="schedule"))
-
-    try:
-        ok, msg = cancel_therapist_day(therapist.therapist_id, work_date)
-        flash(msg, "success" if ok else "warning")
-    except SQLAlchemyError:
-        db.session.rollback()
-        flash("Wystąpił błąd podczas odwoływania dnia pracy.", "danger")
-
-    return redirect(
-        url_for(
-            "therapist.dashboard",
-            tab="schedule",
-            year=work_date.year,
-            month=work_date.month,
-            day=work_date.isoformat(),
-        )
-    )
-
-
+# ==============================================================================
+# 3. ODWOŁANIE WIZYTY, ODWOŁANIE CAŁEGO DNIA I PRZEŁOŻENIE WIZYTY
+# ==============================================================================
 @therapist_bp.route("/reservations/<int:reservation_id>/cancel", methods=["POST"])
 @login_required
 @role_required("therapist")
 def cancel_reservation_route(reservation_id: int):
-    """Odwołuje pojedynczą wizytę z konta terapeuty i zwraca pełną kwotę pacjentowi."""
-    therapist = _get_logged_in_therapist()
+    """Odwołuje pojedynczą wizytę pacjenta przez terapeutę (z pełnym zwrotem środków)."""
+    therapist = current_user.therapist
     if therapist is None:
         return redirect(url_for("auth.login"))
 
-    return_tab = request.form.get("return_tab", "visits")
+    return_tab = request.form.get("return_tab", "visits").strip()
     work_date_str = request.form.get("work_date", "").strip()
 
     try:
-        ok, msg = cancel_single_reservation(therapist.therapist_id, reservation_id)
-        flash(msg, "success" if ok else "warning")
+        reservation = db.session.scalars(
+            db.select(Reservation)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                Reservation.reservation_id == reservation_id,
+                TherapistSpecialization.therapist_id == therapist.therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+            )
+            .with_for_update()
+        ).first()
+
+        if reservation is None:
+            flash("Nie znaleziono aktywnej wizyty do odwołania.", "warning")
+        else:
+            visit_label = (
+                f"{reservation.start_at.strftime('%d.%m.%Y')} "
+                f"({reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')})"
+            )
+            reason = (
+                f"Odwołano przez terapeutę ({therapist.user.full_name}) — termin {visit_label}."
+            )
+            was_refunded, refund_amount = refund_reservation_if_paid(
+                reservation=reservation,
+                cancellation_reason=reason,
+                force_refund=True,
+            )
+            db.session.commit()
+
+            if was_refunded:
+                flash(
+                    f"Odwołano wizytę ({visit_label}). Pacjent otrzymał pełny zwrot {refund_amount:.2f} PLN.",
+                    "info",
+                )
+            else:
+                flash(f"Odwołano wizytę ({visit_label}).", "info")
     except SQLAlchemyError:
         db.session.rollback()
-        flash("Wystąpił błąd podczas odwoływania wizyty.", "danger")
+        flash("Wystąpił błąd bazy danych podczas odwoływania wizyty.", "danger")
 
     if return_tab == "schedule" and work_date_str:
         try:
-            d = date.fromisoformat(work_date_str)
+            d_obj = date.fromisoformat(work_date_str)
             return redirect(
                 url_for(
                     "therapist.dashboard",
                     tab="schedule",
-                    year=d.year,
-                    month=d.month,
-                    day=d.isoformat(),
+                    year=d_obj.year,
+                    month=d_obj.month,
+                    day=work_date_str,
                 )
             )
         except ValueError:
@@ -298,27 +733,107 @@ def cancel_reservation_route(reservation_id: int):
 
     return redirect(url_for("therapist.dashboard", tab="visits"))
 
-@therapist_bp.route("/reservations/<int:reservation_id>/reschedule-calendar", methods=["GET"])
+
+@therapist_bp.route("/schedule/cancel-day", methods=["POST"])
 @login_required
 @role_required("therapist")
-def reschedule_calendar_data(reservation_id: int):
-    """Zwraca dane kalendarza dostępnych terminów dla okna przełożenia wizyty przez terapeutę."""
-    from app.web.services.booking_service import get_reschedule_calendar_payload
-
+def cancel_day_route():
+    """Odwołuje cały dzień pracy terapeuty wraz ze wszystkimi zaplanowanymi wizytami."""
     therapist = current_user.therapist
     if therapist is None:
-        return jsonify({"ok": False, "message": "Brak aktywnego profilu terapeuty."}), 401
+        return redirect(url_for("auth.login"))
 
-    year = request.args.get("year", type=int)
-    month = request.args.get("month", type=int)
+    work_date_str = request.form.get("work_date", "").strip()
+    try:
+        target_date = date.fromisoformat(work_date_str)
+    except ValueError:
+        flash("Nieprawidłowa data dnia do odwołania.", "danger")
+        return redirect(url_for("therapist.dashboard", tab="schedule"))
 
-    ok, payload = get_reschedule_calendar_payload(
-        reservation_id=reservation_id,
-        year=year,
-        month=month,
-        therapist_id=therapist.therapist_id,
+    if target_date < date.today():
+        flash("Nie można odwołać dnia, który już minął.", "danger")
+        return redirect(
+            url_for(
+                "therapist.dashboard",
+                tab="schedule",
+                year=target_date.year,
+                month=target_date.month,
+                day=target_date.isoformat(),
+            )
+        )
+
+    try:
+        day_start = datetime.combine(target_date, time.min)
+        day_end = datetime.combine(target_date, time.max)
+
+        schedules = db.session.scalars(
+            db.select(Schedule)
+            .where(
+                Schedule.therapist_id == therapist.therapist_id,
+                Schedule.is_active.is_(True),
+                Schedule.start_at >= day_start,
+                Schedule.start_at <= day_end,
+            )
+            .with_for_update()
+        ).all()
+
+        reservations = db.session.scalars(
+            db.select(Reservation)
+            .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
+            .where(
+                Schedule.therapist_id == therapist.therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status.in_(["CONFIRMED", "PENDING"]),
+                Reservation.start_at >= day_start,
+                Reservation.start_at <= day_end,
+            )
+            .with_for_update()
+        ).all()
+
+        cancelled_count = 0
+        for res in reservations:
+            if res.status == "PENDING":
+                res.status = "CANCELLED"
+                res.is_active = False
+                res.hold_expires_at = None
+                res.cancelled_at = datetime.now()
+                res.cancellation_reason = (
+                    f"Odwołano cały dzień pracy terapeuty ({target_date.strftime('%d.%m.%Y')})."
+                )
+            else:
+                reason = (
+                    f"Odwołano cały dzień pracy terapeuty ({therapist.user.full_name}) "
+                    f"w dniu {target_date.strftime('%d.%m.%Y')}."
+                )
+                refund_reservation_if_paid(
+                    reservation=res,
+                    cancellation_reason=reason,
+                    force_refund=True,
+                )
+            cancelled_count += 1
+
+        for sch in schedules:
+            sch.is_active = False
+
+        db.session.commit()
+        flash(
+            f"Odwołano dyżur w dniu {target_date.strftime('%d.%m.%Y')} "
+            f"(anulowano wizyt: {cancelled_count}).",
+            "info",
+        )
+    except SQLAlchemyError:
+        db.session.rollback()
+        flash("Wystąpił błąd bazy danych podczas odwoływania dnia pracy.", "danger")
+
+    return redirect(
+        url_for(
+            "therapist.dashboard",
+            tab="schedule",
+            year=target_date.year,
+            month=target_date.month,
+            day=target_date.isoformat(),
+        )
     )
-    return jsonify({"ok": ok, **payload}), (200 if ok else 400)
 
 
 @therapist_bp.route("/reservations/<int:reservation_id>/reschedule", methods=["GET", "POST"])
@@ -326,19 +841,6 @@ def reschedule_calendar_data(reservation_id: int):
 @role_required("therapist")
 def reschedule_reservation_route(reservation_id: int):
     """Podstrona przełożenia potwierdzonej wizyty pacjenta w panelu terapeuty."""
-    from decimal import Decimal
-    from app.database.models import Reservation, TherapistSpecialization
-    from app.web.services.booking_service import (
-        build_patient_booking_calendar,
-        reschedule_confirmed_reservation,
-    )
-    from app.web.services.schedule_service import POLISH_WEEKDAYS
-
-    try:
-        from app.clinic_settings import CALENDAR_UI_TABLE
-    except ImportError:
-        CALENDAR_UI_TABLE = {}
-
     therapist = current_user.therapist
     if therapist is None:
         return redirect(url_for("auth.login"))
@@ -374,26 +876,31 @@ def reschedule_reservation_route(reservation_id: int):
         )
 
     now = datetime.now()
-    reservation = db.session.scalars(
-        db.select(Reservation)
-        .join(
-            TherapistSpecialization,
-            Reservation.therapist_specialization_id == TherapistSpecialization.therapist_specialization_id,
+    reservation = (
+        db.session.scalars(
+            db.select(Reservation)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                Reservation.reservation_id == reservation_id,
+                TherapistSpecialization.therapist_id == therapist.therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+            )
+            .options(
+                joinedload(Reservation.patient),
+                joinedload(Reservation.therapist_specialization).joinedload(
+                    TherapistSpecialization.specialization
+                ),
+                joinedload(Reservation.payments),
+            )
         )
-        .where(
-            Reservation.reservation_id == reservation_id,
-            TherapistSpecialization.therapist_id == therapist.therapist_id,
-            Reservation.is_active.is_(True),
-            Reservation.status == "CONFIRMED",
-        )
-        .options(
-            joinedload(Reservation.patient),
-            joinedload(Reservation.therapist_specialization).joinedload(
-                TherapistSpecialization.specialization
-            ),
-            joinedload(Reservation.payments),
-        )
-    ).unique().first()
+        .unique()
+        .first()
+    )
 
     if reservation is None or reservation.start_at <= now:
         flash("Nie znaleziono aktywnej nadchodzącej wizyty do przełożenia.", "warning")
@@ -444,20 +951,143 @@ def reschedule_reservation_route(reservation_id: int):
         is_admin_preview=False,
     )
 
+
+# ==============================================================================
+# 4. ROZLICZANIE PŁATNOŚCI NA MIEJSCU PO ZAKOŃCZONEJ WIZYCIE
+# ==============================================================================
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required
 @role_required("therapist")
 def settle_onsite_route(reservation_id: int):
-    """Potwierdza uregulowanie płatności na miejscu po odbyciu wizyty."""
-    therapist = _get_logged_in_therapist()
+    """Potwierdza uregulowanie przez pacjenta płatności gotówką/kartą w gabinecie."""
+    therapist = current_user.therapist
     if therapist is None:
         return redirect(url_for("auth.login"))
 
+    now = datetime.now()
     try:
-        ok, msg = settle_on_site_payment(therapist.therapist_id, reservation_id)
-        flash(msg, "success" if ok else "danger")
+        reservation = db.session.scalars(
+            db.select(Reservation)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                Reservation.reservation_id == reservation_id,
+                TherapistSpecialization.therapist_id == therapist.therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+            )
+            .with_for_update()
+        ).first()
+
+        if reservation is None or reservation.end_at >= now:
+            flash("Nie znaleziono zakończonej wizyty do rozliczenia.", "warning")
+            return redirect(url_for("therapist.dashboard", tab="completed"))
+
+        already_paid = any(p.status == "PAID" for p in reservation.payments)
+        if already_paid:
+            flash("Ta wizyta została już wcześniej oznaczona jako opłacona.", "info")
+            return redirect(url_for("therapist.dashboard", tab="completed"))
+
+        amount = Decimal(reservation.price_at_booking or Decimal("0.00"))
+        existing_onsite = next(
+            (p for p in reservation.payments if p.method == "ON_SITE" and p.is_active),
+            None,
+        )
+        if existing_onsite is not None:
+            existing_onsite.status = "PAID"
+            existing_onsite.paid_at = now
+        else:
+            db.session.add(
+                Payment(
+                    reservation_id=reservation.reservation_id,
+                    amount=amount,
+                    method="ON_SITE",
+                    status="PAID",
+                    paid_at=now,
+                    is_active=True,
+                )
+            )
+
+        if hasattr(therapist, "balance") and therapist.balance is not None:
+            therapist.balance = Decimal(therapist.balance) + amount
+
+        db.session.commit()
+        flash(f"Potwierdzono przyjęcie wpłaty na miejscu ({amount:.2f} PLN).", "success")
     except SQLAlchemyError:
         db.session.rollback()
-        flash("Wystąpił błąd podczas rozliczania płatności na miejscu.", "danger")
+        flash("Wystąpił błąd bazy danych podczas potwierdzania wpłaty.", "danger")
 
     return redirect(url_for("therapist.dashboard", tab="completed"))
+
+
+# ==============================================================================
+# 5. PROFIL TERAPEUTY (PODGLĄD I EDYCJA DANYCH KONTAKTOWYCH)
+# ==============================================================================
+@therapist_bp.route("/profile", methods=["GET", "POST"])
+@login_required
+@role_required("therapist")
+def profile():
+    """Profil terapeuty z podglądem specjalizacji oraz edycją danych kontaktowych."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    if request.method == "POST":
+        raw_phone = request.form.get("phone_number", "").strip()
+        raw_bio = request.form.get("bio", "").strip()
+
+        if raw_phone:
+            if not PHONE_PATTERN.match(raw_phone):
+                flash(
+                    "Nieprawidłowy format numeru telefonu (użyj 7–20 cyfr, opcjonalnie ze znakiem + lub spacjami).",
+                    "danger",
+                )
+                return redirect(url_for("therapist.profile", edit="1"))
+            cleaned_phone = raw_phone
+        else:
+            cleaned_phone = None
+
+        try:
+            if hasattr(therapist, "phone_number"):
+                therapist.phone_number = cleaned_phone
+            if hasattr(therapist, "bio"):
+                therapist.bio = raw_bio or None
+            db.session.commit()
+            flash("Zapisano zmiany w profilu terapeuty.", "success")
+            return redirect(url_for("therapist.profile"))
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash("Wystąpił błąd bazy danych podczas zapisywania profilu.", "danger")
+            return redirect(url_for("therapist.profile", edit="1"))
+
+    active_specializations = []
+    for link in therapist.therapist_specializations:
+        if link.is_active and link.specialization and link.specialization.is_active:
+            cfg = get_specialization_config(link.specialization.name)
+            active_specializations.append(
+                {
+                    "specialization_id": link.specialization.specialization_id,
+                    "name": link.specialization.name,
+                    "price": f"{Decimal(link.price):.2f} PLN",
+                    "duration_minutes": cfg["duration_minutes"],
+                }
+            )
+
+    wallet_balance = (
+        f"{Decimal(therapist.balance):.2f}"
+        if hasattr(therapist, "balance") and therapist.balance is not None
+        else "0.00"
+    )
+    start_in_edit_mode = request.args.get("edit") == "1"
+
+    return render_template(
+        "therapist/profile.html",
+        therapist=therapist,
+        user=therapist.user,
+        active_specializations=active_specializations,
+        wallet_balance=wallet_balance,
+        start_in_edit_mode=start_in_edit_mode,
+    )

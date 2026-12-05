@@ -2,13 +2,21 @@
     --page-content-width: 85%;
 
     /* ============================================================================
-       ZMIENNE ROZMIARU OKNA PRZEŁOŻENIA WIZYTY (ŁATWA REGULACJA WIELKOŚCI POP-UP)
+       ZMIENNE ROZMIARU KALENDARZA PACJENTA
        ============================================================================ */
-    --reschedule-modal-width: 720px;        /* Szerokość okienka pop-up z kalendarzem */
-    --reschedule-modal-max-height: 90vh;    /* Maksymalna wysokość okienka pop-up */
-    --reschedule-cal-cell-height: 56px;     /* Wysokość pojedynczego kafelka dnia w okienku */
-    --reschedule-cal-day-font: 0.95rem;     /* Rozmiar czcionki numeru dnia */
-    --reschedule-cal-status-font: 0.68rem;  /* Rozmiar czcionki opisu statusu dnia */
+    --patient-cal-max-width: 1240px;
+    --patient-cal-cell-height: 115px;
+    --patient-cal-day-font: 1.2rem;
+    --patient-cal-status-font: 0.82rem;
+
+    /* ============================================================================
+       ZMIENNE ROZMIARU OKNA PRZEŁOŻENIA WIZYTY (POP-UP)
+       ============================================================================ */
+    --reschedule-modal-width: 720px;
+    --reschedule-modal-max-height: 90vh;
+    --reschedule-cal-cell-height: 56px;
+    --reschedule-cal-day-font: 0.95rem;
+    --reschedule-cal-status-font: 0.68rem;
 
     /* ============================================================================
        KOLORY I UKŁAD APLIKACJI
