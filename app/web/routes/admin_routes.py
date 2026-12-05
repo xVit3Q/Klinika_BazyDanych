@@ -1,7 +1,8 @@
 from datetime import date, datetime
 from decimal import Decimal
+import os
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import login_required
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
@@ -51,6 +52,20 @@ from app.web.services.staff_service import (
 from app.web.services.system_service import get_system_diagnostics
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
+
+
+def _get_therapist_avatar_path(therapist_id: int) -> str:
+    """Zwraca pełną ścieżkę do pliku zdjęcia profilowego terapeuty."""
+    avatars_dir = os.path.join(current_app.static_folder, "img", "therapists")
+    return os.path.join(avatars_dir, f"therapist_{therapist_id}.jpg")
+
+
+def _get_therapist_avatar_version(therapist_id: int) -> int | None:
+    """Zwraca znacznik czasu modyfikacji zdjęcia lub None, jeśli plik nie istnieje."""
+    avatar_path = _get_therapist_avatar_path(therapist_id)
+    if os.path.isfile(avatar_path):
+        return int(os.path.getmtime(avatar_path))
+    return None
 
 
 def _resolve_specialization_price(spec: Specialization) -> Decimal:
@@ -250,6 +265,7 @@ def therapist_profile(therapist_id: int):
         )
 
     transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+    avatar_version = _get_therapist_avatar_version(therapist.therapist_id)
 
     return render_template(
         "admin/therapist_profile.html",
@@ -259,12 +275,36 @@ def therapist_profile(therapist_id: int):
         active_specializations=active_specializations,
         all_specializations=all_specializations,
         transactions=transactions,
+        avatar_version=avatar_version,
         stats={
             "upcoming_visits": upcoming_count,
             "completed_visits": completed_count,
             "active_schedules": active_schedules_count,
         },
     )
+
+
+@admin_bp.route("/staff/<int:therapist_id>/avatar/delete", methods=["POST"])
+@login_required
+@role_required("admin")
+def delete_therapist_avatar(therapist_id: int):
+    """Usuwa zdjęcie profilowe terapeuty przez administratora."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        flash("Nie znaleziono wybranego terapeuty.", "warning")
+        return redirect(url_for("admin.manage_staff"))
+
+    target_path = _get_therapist_avatar_path(therapist.therapist_id)
+    try:
+        if os.path.isfile(target_path):
+            os.remove(target_path)
+            flash("Zdjęcie profilowe terapeuty zostało usunięte.", "info")
+        else:
+            flash("Ten terapeuta nie ma ustawionego zdjęcia profilowego.", "warning")
+    except OSError:
+        flash("Wystąpił błąd podczas usuwania zdjęcia z serwera.", "danger")
+
+    return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
 
 
 @admin_bp.route("/staff/<int:therapist_id>/specializations", methods=["POST"])
@@ -562,40 +602,40 @@ def manage_therapist_schedule(therapist_id: int):
         )
 
     if form.validate_on_submit():
-            parsed_dates = form.parse_selected_dates()
-            action = request.form.get("action", "save").strip()
+        parsed_dates = form.parse_selected_dates()
+        action = request.form.get("action", "save").strip()
 
-            try:
-                if action == "clear":
-                    success, message = clear_therapist_schedule_for_days(
-                        therapist_id=therapist_id,
-                        selected_dates=parsed_dates,
-                    )
-                else:
-                    success, message = save_therapist_schedule_for_days(
-                        therapist_id=therapist_id,
-                        selected_dates=parsed_dates,
-                        start_hour=form.start_hour.data,
-                        end_hour=form.end_hour.data,
-                    )
+        try:
+            if action == "clear":
+                success, message = clear_therapist_schedule_for_days(
+                    therapist_id=therapist_id,
+                    selected_dates=parsed_dates,
+                )
+            else:
+                success, message = save_therapist_schedule_for_days(
+                    therapist_id=therapist_id,
+                    selected_dates=parsed_dates,
+                    start_hour=form.start_hour.data,
+                    end_hour=form.end_hour.data,
+                )
 
-                if success:
-                    flash(message, "success")
-                    first_day = min(parsed_dates)
-                    return redirect(
-                        url_for(
-                            "admin.therapist_details",
-                            therapist_id=therapist_id,
-                            tab="schedule",
-                            year=first_day.year,
-                            month=first_day.month,
-                            day=first_day.isoformat(),
-                        )
+            if success:
+                flash(message, "success")
+                first_day = min(parsed_dates)
+                return redirect(
+                    url_for(
+                        "admin.therapist_details",
+                        therapist_id=therapist_id,
+                        tab="schedule",
+                        year=first_day.year,
+                        month=first_day.month,
+                        day=first_day.isoformat(),
                     )
-                flash(message, "danger")
-            except SQLAlchemyError:
-                db.session.rollback()
-                flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
+                )
+            flash(message, "danger")
+        except SQLAlchemyError:
+            db.session.rollback()
+            flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
 
     calendar_data = build_therapist_month_calendar(
         therapist=therapist,
@@ -681,6 +721,8 @@ def cancel_therapist_reservation_route(therapist_id: int, reservation_id: int):
     return redirect(
         url_for("admin.therapist_details", therapist_id=therapist_id, tab="schedule")
     )
+
+
 @admin_bp.route(
     "/staff/therapists/<int:therapist_id>/reservations/<int:reservation_id>/reschedule-calendar",
     methods=["GET"],

@@ -142,28 +142,48 @@
         </div>
 
         <div id="modalConfirmStep" hidden>
-            <h3>Rozpoczęcie rezerwacji terminu</h3>
+            <h3>{{ 'Rozpoczęcie rezerwacji terminu' if current_user.is_authenticated else 'Wymagane logowanie do rezerwacji' }}</h3>
 
             <div class="modal-summary">
-                <p>Zapisujesz się do: <strong>{{ therapist.user.full_name }}</strong></p>
+                <p>Specjalista: <strong>{{ therapist.user.full_name }}</strong></p>
                 <p>Specjalizacja: <strong>{{ specialization.name }}</strong></p>
-                <p>Dzień i godzina: <strong id="popupDateTimeText"></strong></p>
-                <p style="margin-top: 0.6rem; color: var(--primary); font-size: 0.9rem;">
-                    Po kliknięciu „Zapisz się” termin zostanie zablokowany na <strong>15 minut</strong>, a następnie przejdziesz do wyboru metody płatności.
-                </p>
+                <p>Wybrany termin: <strong id="popupDateTimeText"></strong></p>
+                {% if current_user.is_authenticated %}
+                    <p style="margin-top: 0.6rem; color: var(--primary); font-size: 0.9rem;">
+                        Po kliknięciu „Zapisz się” termin zostanie zablokowany na <strong>15 minut</strong>, a następnie przejdziesz do wyboru metody płatności.
+                    </p>
+                {% else %}
+                    <p style="margin-top: 0.6rem; color: var(--primary); font-size: 0.9rem;">
+                        Aby umówić wizytę, zaloguj się na konto pacjenta lub utwórz darmowe konto. Po zalogowaniu wybierz ponownie dzień i godzinę na swoim koncie, aby dokończyć rezerwację.
+                    </p>
+                {% endif %}
             </div>
 
-            <form method="POST" action="{{ url_for('patient.confirm_booking') }}">
-                <input type="hidden" name="therapist_id" value="{{ therapist.therapist_id }}">
-                <input type="hidden" name="specialization_id" value="{{ specialization.specialization_id }}">
-                <input type="hidden" name="work_date" id="popupWorkDateInput" value="">
-                <input type="hidden" name="start_time" id="popupStartTimeInput" value="">
+            {% if current_user.is_authenticated %}
+                <form method="POST" action="{{ url_for('patient.confirm_booking') }}">
+                    {% if csrf_token is defined %}
+                        <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                    {% endif %}
+                    <input type="hidden" name="therapist_id" value="{{ therapist.therapist_id }}">
+                    <input type="hidden" name="specialization_id" value="{{ specialization.specialization_id }}">
+                    <input type="hidden" name="work_date" id="popupWorkDateInput" value="">
+                    <input type="hidden" name="start_time" id="popupStartTimeInput" value="">
 
+                    <div class="modal-actions">
+                        <button type="submit" class="btn-primary">Zapisz się</button>
+                        <button type="button" id="backToHoursBtn" class="btn-secondary">&larr; Zmień godzinę</button>
+                    </div>
+                </form>
+            {% else %}
                 <div class="modal-actions">
-                    <button type="submit" class="btn-primary">Zapisz się</button>
+                    <a href="{{ url_for('patient.guest_login_redirect', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id) }}"
+                       class="btn-primary"
+                       style="text-decoration: none; text-align: center;">
+                        Przejdź do logowania
+                    </a>
                     <button type="button" id="backToHoursBtn" class="btn-secondary">&larr; Zmień godzinę</button>
                 </div>
-            </form>
+            {% endif %}
         </div>
     </div>
 </div>

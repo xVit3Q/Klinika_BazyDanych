@@ -1,4 +1,3 @@
-
 /* ============================================================================
    STRONA GŁÓWNA KLINIKI (INDEX.HTML)
    ============================================================================ */
@@ -236,49 +235,104 @@ html {
     background-color: #f1f5f9;
 }
 
-.home-therapists-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(270px, 1fr));
+.home-therapists-carousel {
+    display: flex;
+    align-items: center;
     gap: 1rem;
 }
 
-.home-therapist-card {
-    background-color: var(--card-bg);
-    border: 1px solid var(--border);
-    border-radius: 10px;
-    padding: 1.2rem;
-    box-shadow: 0 1px 4px rgba(0, 0, 0, 0.04);
+.home-therapists-viewport {
+    overflow: hidden;
+    flex: 1;
+    min-width: 0;
+    padding: 0.25rem 0.1rem;
 }
 
-.home-therapist-top {
+.home-therapists-track {
+    display: flex;
+    gap: 1.35rem;
+    transition: transform 0.35s cubic-bezier(0.22, 1, 0.36, 1);
+    will-change: transform;
+}
+
+.home-therapist-card {
+    flex: 0 0 calc(50% - 0.675rem);
+    min-width: calc(50% - 0.675rem);
+    min-height: 212px;
+    background-color: var(--card-bg);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 1rem 1.4rem;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
     display: flex;
     align-items: center;
-    gap: 0.85rem;
-    margin-bottom: 0.85rem;
+    gap: 1.35rem;
 }
 
 .home-avatar-circle {
-    width: 44px;
-    height: 44px;
-    border-radius: 50%;
+    width: 180px;
+    height: 180px;
+    border-radius: 16px;
+    object-fit: cover;
+    object-position: center 20%;
     background-color: var(--primary);
     color: #ffffff;
     font-weight: 700;
-    font-size: 0.95rem;
+    font-size: 2.35rem;
     display: flex;
     align-items: center;
     justify-content: center;
     flex-shrink: 0;
+    box-shadow: 0 3px 10px rgba(15, 23, 42, 0.12);
 }
 
-.home-therapist-top h3 {
-    font-size: 1.02rem;
-    margin-bottom: 0.1rem;
+.home-therapist-info {
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+    gap: 0.45rem;
+    min-width: 0;
+    flex: 1;
+}
+
+.home-therapist-info h3 {
+    font-size: 1.28rem;
+    line-height: 1.25;
+    margin: 0;
 }
 
 .home-license-tag {
-    font-size: 0.8rem;
+    font-size: 0.92rem;
     color: var(--muted);
+    margin-bottom: 0.35rem;
+}
+
+.home-carousel-arrow {
+    width: 46px;
+    height: 46px;
+    border-radius: 50%;
+    border: 1px solid var(--border);
+    background-color: #ffffff;
+    color: var(--primary);
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    cursor: pointer;
+    flex-shrink: 0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+    transition: background-color 0.15s ease, color 0.15s ease, transform 0.15s ease;
+}
+
+.home-carousel-arrow:hover:not(:disabled) {
+    background-color: var(--primary);
+    color: #ffffff;
+    transform: scale(1.05);
+}
+
+.home-carousel-arrow:disabled {
+    opacity: 0.35;
+    cursor: not-allowed;
+    box-shadow: none;
 }
 
 .home-footer {
@@ -327,5 +381,26 @@ html {
 
     .home-hero-img {
         max-width: 340px;
+    }
+}
+
+@media (max-width: 768px) {
+    .home-therapist-card {
+        flex: 0 0 100%;
+        min-width: 100%;
+    }
+}
+
+@media (max-width: 520px) {
+    .home-therapist-card {
+        min-height: 168px;
+        gap: 1rem;
+        padding: 0.9rem 1rem;
+    }
+
+    .home-avatar-circle {
+        width: 132px;
+        height: 132px;
+        font-size: 1.85rem;
     }
 }

@@ -48,3 +48,4 @@ class Config:
         "pool_pre_ping": True,
         "pool_recycle": 280,
     }
+    MAX_CONTENT_LENGTH = 20 * 1024 * 1024

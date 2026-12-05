@@ -1,4 +1,6 @@
-from flask import Blueprint, render_template
+import os
+
+from flask import Blueprint, current_app, render_template
 
 from app.clinic_settings import (
     CLINIC_SCHEDULE_TABLE,
@@ -11,6 +13,19 @@ from app.web.services.staff_service import (
 )
 
 main_bp = Blueprint("main", __name__)
+
+
+def _get_therapist_avatar_version(therapist_id: int) -> int | None:
+    """Zwraca znacznik czasu modyfikacji zdjęcia profilowego lub None, jeśli nie istnieje."""
+    avatar_path = os.path.join(
+        current_app.static_folder,
+        "img",
+        "therapists",
+        f"therapist_{therapist_id}.jpg",
+    )
+    if os.path.isfile(avatar_path):
+        return int(os.path.getmtime(avatar_path))
+    return None
 
 
 def get_home_context() -> dict:
@@ -31,6 +46,8 @@ def get_home_context() -> dict:
                 }
             )
         therapists = get_all_therapists(include_inactive=False)
+        for th in therapists:
+            th.avatar_version = _get_therapist_avatar_version(th.therapist_id)
     except Exception:
         pass
 

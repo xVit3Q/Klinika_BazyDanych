@@ -32,7 +32,7 @@
                     <line x1="8" y1="2" x2="8" y2="6"></line>
                     <path d="M9 16l2 2 4-4"></path>
                 </svg>
-                <span>Bezpłatne odwołanie wizyty do 24h przed terminem ze zwrotem na saldo</span>
+                <span>Bezpłatne odwołanie wizyty do 24h przed terminem</span>
             </li>
         </ul>
 
@@ -46,20 +46,20 @@
                     <a href="{{ url_for('therapist.dashboard', tab='schedule') }}" class="btn-secondary home-cta-btn">Mój grafik</a>
                 {% elif current_user.is_admin %}
                     <a href="{{ url_for('admin.dashboard') }}" class="btn-primary btn-inline home-cta-btn">Panel administratora</a>
-                    <a href="{{ url_for('admin.manage_staff') }}" class="btn-secondary home-cta-btn">Zarządzaj pracownikami</a>
                 {% endif %}
             {% else %}
-                <a href="{{ url_for('auth.register') }}" class="btn-primary btn-inline home-cta-btn">Umów wizytę</a>
+                <a href="{{ url_for('patient.book_select') }}" class="btn-primary btn-inline home-cta-btn">Sprawdź terminy</a>
                 <a href="#specjalizacje" class="btn-secondary home-cta-btn">Zobacz specjalizacje</a>
             {% endif %}
         </div>
     </div>
 
     <div class="home-hero-visual">
-        <img src="{{ url_for('static', filename='img/clinic-hero.png') }}"
+        <img id="homeHeroImg"
+             src="{{ url_for('static', filename='img/clinic-hero.png') }}"
+             data-alt-src="{{ url_for('static', filename='img/clinic_hero.png') }}"
              alt="Konsultacja lekarska i terapeutyczna w KlinikaMed"
-             class="home-hero-img"
-             onerror="var v=this.closest('.home-hero-visual'); var h=this.closest('.home-hero'); if(v) v.style.display='none'; if(h) h.classList.add('home-hero-no-img');">
+             class="home-hero-img">
     </div>
 </section>
 
@@ -136,12 +136,19 @@
                 {% set spec_action_url = url_for('therapist.dashboard', tab='schedule') %}
                 {% set spec_action_label = "Zobacz grafik" %}
             {% else %}
-                {% set spec_action_url = url_for('auth.login') %}
+                {% set spec_action_url = url_for('patient.book_select') %}
                 {% set spec_action_label = "Sprawdź terminy" %}
             {% endif %}
 
             {% for item in specializations %}
                 {% set theme_class = card_themes[loop.index0 % card_themes|length] %}
+                {% if current_user.is_authenticated and current_user.is_therapist %}
+                    {% set card_btn_url = spec_action_url %}
+                {% elif item.specialization_id is defined and item.specialization_id %}
+                    {% set card_btn_url = url_for('patient.book_select', specialization_id=item.specialization_id) %}
+                {% else %}
+                    {% set card_btn_url = spec_action_url %}
+                {% endif %}
                 <div class="home-spec-card {{ theme_class }}">
                     <div>
                         <h3>{{ item.name }}</h3>
@@ -152,7 +159,7 @@
                             <p class="home-spec-desc">{{ item.description }}</p>
                         {% endif %}
                     </div>
-                    <a href="{{ spec_action_url }}" class="home-spec-btn">{{ spec_action_label }}</a>
+                    <a href="{{ card_btn_url }}" class="home-spec-btn">{{ spec_action_label }}</a>
                 </div>
             {% endfor %}
         </div>
@@ -166,38 +173,60 @@
             <h2 class="home-section-title" style="margin-bottom: 0.25rem;">Nasi Specjaliści</h2>
             <p class="subtitle" style="margin-bottom: 0;">Zespół doświadczonych lekarzy i terapeutów przyjmujących w naszej klinice.</p>
         </div>
-        {% if current_user.is_authenticated %}
-            {% if current_user.is_patient or current_user.is_admin %}
-                <a href="{{ url_for('patient.book_select') }}" class="btn-secondary btn-sm">Umów wizytę</a>
-            {% elif current_user.is_therapist %}
-                <a href="{{ url_for('therapist.profile') }}" class="btn-secondary btn-sm">Mój profil</a>
-            {% endif %}
-        {% else %}
-            <a href="{{ url_for('auth.register') }}" class="btn-secondary btn-sm">Załóż konto pacjenta</a>
-        {% endif %}
     </div>
 
     {% if therapists %}
-        <div class="home-therapists-grid">
-            {% for th in therapists %}
-                <div class="home-therapist-card">
-                    <div class="home-therapist-top">
-                        <div class="home-avatar-circle">
-                            {{ th.user.first_name[:1] }}{{ th.user.last_name[:1] }}
-                        </div>
-                        <div>
-                            <h3>{{ th.user.full_name }}</h3>
-                            <span class="home-license-tag">Nr PWZ: {{ th.license_number }}</span>
-                        </div>
-                    </div>
+        <div class="home-therapists-carousel">
+            <button type="button"
+                    id="therapistsPrevBtn"
+                    class="home-carousel-arrow"
+                    aria-label="Poprzedni specjaliści"
+                    title="Poprzedni specjaliści">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="15 18 9 12 15 6"></polyline>
+                </svg>
+            </button>
 
-                    <div class="spec-badges-list">
-                        {% for link in th.therapist_specializations if link.is_active and link.specialization and link.specialization.is_active %}
-                            <span class="spec-pill-tag">{{ link.specialization.name }}</span>
-                        {% endfor %}
-                    </div>
+            <div class="home-therapists-viewport">
+                <div id="therapistsCarouselTrack" class="home-therapists-track">
+                    {% for th in therapists %}
+                        <div class="home-therapist-card">
+                            {% if th.avatar_version %}
+                                <img src="{{ url_for('static', filename='img/therapists/therapist_' ~ th.therapist_id ~ '.jpg', v=th.avatar_version) }}"
+                                     alt="{{ th.user.full_name }}"
+                                     width="180"
+                                     height="180"
+                                     class="home-avatar-circle">
+                            {% else %}
+                                <div class="home-avatar-circle">
+                                    {{ th.user.first_name[:1] }}{{ th.user.last_name[:1] }}
+                                </div>
+                            {% endif %}
+
+                            <div class="home-therapist-info">
+                                <h3>{{ th.user.full_name }}</h3>
+                                <span class="home-license-tag">Nr PWZ: {{ th.license_number }}</span>
+
+                                <div class="spec-badges-list">
+                                    {% for link in th.therapist_specializations if link.is_active and link.specialization and link.specialization.is_active %}
+                                        <span class="spec-pill-tag">{{ link.specialization.name }}</span>
+                                    {% endfor %}
+                                </div>
+                            </div>
+                        </div>
+                    {% endfor %}
                 </div>
-            {% endfor %}
+            </div>
+
+            <button type="button"
+                    id="therapistsNextBtn"
+                    class="home-carousel-arrow"
+                    aria-label="Następni specjaliści"
+                    title="Następni specjaliści">
+                <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                    <polyline points="9 18 15 12 9 6"></polyline>
+                </svg>
+            </button>
         </div>
     {% else %}
         <div class="card">
@@ -215,22 +244,79 @@
         <strong>KlinikaMed — Prywatna Klinika Specjalistyczna i Terapeutyczna</strong>
         <p>Poniedziałek – Niedziela: 06:00 – 22:00 &bull; Rejestracja online 24/7</p>
     </div>
-    <div class="home-footer-links">
-        {% if current_user.is_authenticated %}
-            {% if current_user.is_admin %}
-                <a href="{{ url_for('admin.dashboard') }}">Status systemu</a>
-                <a href="{{ url_for('admin.manage_staff') }}">Pracownicy</a>
-            {% elif current_user.is_therapist %}
-                <a href="{{ url_for('therapist.dashboard') }}">Panel terapeuty</a>
-                <a href="{{ url_for('therapist.profile') }}">Profil</a>
-            {% elif current_user.is_patient %}
-                <a href="{{ url_for('patient.dashboard') }}">Moje wizyty</a>
-                <a href="{{ url_for('patient.book_select') }}">Zapisy na wizytę</a>
-            {% endif %}
-        {% else %}
-            <a href="{{ url_for('auth.login') }}">Panel logowania</a>
-            <a href="{{ url_for('auth.register') }}">Rejestracja pacjenta</a>
-        {% endif %}
-    </div>
 </footer>
+
+<script>
+document.addEventListener("DOMContentLoaded", function () {
+    const heroImg = document.getElementById("homeHeroImg");
+    if (heroImg) {
+        heroImg.addEventListener("error", function () {
+            if (!heroImg.dataset.triedAlt && heroImg.dataset.altSrc) {
+                heroImg.dataset.triedAlt = "1";
+                heroImg.src = heroImg.dataset.altSrc;
+                return;
+            }
+            const visual = heroImg.closest(".home-hero-visual");
+            const hero = heroImg.closest(".home-hero");
+            if (visual) visual.style.display = "none";
+            if (hero) hero.classList.add("home-hero-no-img");
+        });
+    }
+
+    const track = document.getElementById("therapistsCarouselTrack");
+    const prevBtn = document.getElementById("therapistsPrevBtn");
+    const nextBtn = document.getElementById("therapistsNextBtn");
+    if (!track || !prevBtn || !nextBtn) return;
+
+    const cards = Array.from(track.querySelectorAll(".home-therapist-card"));
+    let currentIndex = 0;
+
+    function getVisibleCount() {
+        return window.innerWidth <= 768 ? 1 : 2;
+    }
+
+    function updateCarousel() {
+        const visibleCount = getVisibleCount();
+        const maxIndex = Math.max(0, cards.length - visibleCount);
+
+        if (currentIndex > maxIndex) {
+            currentIndex = maxIndex;
+        }
+
+        if (cards.length <= visibleCount) {
+            prevBtn.hidden = true;
+            nextBtn.hidden = true;
+            track.style.transform = "translateX(0px)";
+            return;
+        }
+
+        prevBtn.hidden = false;
+        nextBtn.hidden = false;
+        prevBtn.disabled = currentIndex === 0;
+        nextBtn.disabled = currentIndex >= maxIndex;
+
+        const targetCard = cards[currentIndex];
+        const offset = targetCard ? targetCard.offsetLeft : 0;
+        track.style.transform = "translateX(-" + offset + "px)";
+    }
+
+    prevBtn.addEventListener("click", function () {
+        if (currentIndex > 0) {
+            currentIndex -= 1;
+            updateCarousel();
+        }
+    });
+
+    nextBtn.addEventListener("click", function () {
+        const maxIndex = Math.max(0, cards.length - getVisibleCount());
+        if (currentIndex < maxIndex) {
+            currentIndex += 1;
+            updateCarousel();
+        }
+    });
+
+    window.addEventListener("resize", updateCarousel);
+    updateCarousel();
+});
+</script>
 {% endblock %}

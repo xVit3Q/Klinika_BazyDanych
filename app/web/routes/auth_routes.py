@@ -10,6 +10,12 @@ from app.database.models import User
 from app.database.repositories import UserRepository
 from app.web.forms.auth_forms import LoginForm, PatientRegisterForm
 from app.web.services.auth_service import register_patient
+from app.web.services.notification_service import (
+    get_unread_notifications_count,
+    get_user_notifications,
+    mark_all_notifications_as_read,
+    mark_notification_as_read,
+)
 
 auth_bp = Blueprint("auth", __name__, url_prefix="/auth")
 
@@ -20,7 +26,29 @@ PWD_VERIFIED_WINDOW_MINUTES = 10
 
 
 def _redirect_for_user(user: User):
-    """Kieruje zalogowanego użytkownika do właściwego panelu na podstawie jego roli."""
+    """
+    Kieruje zalogowanego użytkownika do właściwego panelu na podstawie jego roli.
+    Jeśli niezalogowany gość przeglądał wcześniej kalendarz konkretnego specjalisty,
+    po zalogowaniu na konto pacjenta przenosi go do tego kalendarza (bez blokowania terminu),
+    aby mógł wybrać termin już na swoim koncie.
+    """
+    guest_redirect = session.pop("guest_booking_redirect", None)
+    if guest_redirect and isinstance(guest_redirect, dict) and user.is_patient:
+        therapist_id = guest_redirect.get("therapist_id")
+        specialization_id = guest_redirect.get("specialization_id")
+        if therapist_id and specialization_id:
+            try:
+                flash("Zalogowano. Wybierz ponownie dzień i godzinę wizyty, aby dokończyć rezerwację.", "info")
+                return redirect(
+                    url_for(
+                        "patient.book_calendar",
+                        therapist_id=int(therapist_id),
+                        specialization_id=int(specialization_id),
+                    )
+                )
+            except (ValueError, TypeError):
+                pass
+
     if user.is_admin:
         return redirect(url_for("admin.dashboard"))
     if user.is_therapist:
@@ -110,6 +138,7 @@ def logout():
     """Wylogowuje użytkownika i wraca na stronę logowania."""
     session.pop("pwd_verified_user_id", None)
     session.pop("pwd_verified_at", None)
+    session.pop("guest_booking_redirect", None)
     logout_user()
     flash("Wylogowano z systemu.", "info")
     return redirect(url_for("auth.login"))
@@ -236,12 +265,6 @@ def update_own_password():
 
     return jsonify({"ok": True, "message": "Hasło zostało pomyślnie zmienione."}), 200
 
-from app.web.services.notification_service import (
-    get_unread_notifications_count,
-    get_user_notifications,
-    mark_all_notifications_as_read,
-    mark_notification_as_read,
-)
 
 CATEGORY_LABELS = {
     "CANCELLED": ("Odwołana wizyta", "danger"),

@@ -1,9 +1,11 @@
 import calendar
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+import io
+import os
 import re
 
-from flask import Blueprint, flash, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
 from sqlalchemy import and_, or_
 from sqlalchemy.exc import SQLAlchemyError
@@ -47,6 +49,69 @@ except ImportError:
 therapist_bp = Blueprint("therapist", __name__, url_prefix="/therapist")
 
 PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
+ALLOWED_AVATAR_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
+MAX_AVATAR_BYTES = 20 * 1024 * 1024
+
+
+def _get_therapist_avatar_path(therapist_id: int) -> str:
+    """Zwraca pełną ścieżkę do pliku zdjęcia profilowego terapeuty."""
+    avatars_dir = os.path.join(current_app.static_folder, "img", "therapists")
+    return os.path.join(avatars_dir, f"therapist_{therapist_id}.jpg")
+
+
+def _get_therapist_avatar_version(therapist_id: int) -> int | None:
+    """Zwraca znacznik czasu modyfikacji zdjęcia lub None, jeśli plik nie istnieje."""
+    avatar_path = _get_therapist_avatar_path(therapist_id)
+    if os.path.isfile(avatar_path):
+        return int(os.path.getmtime(avatar_path))
+    return None
+
+
+def _save_therapist_avatar_file(file_storage, therapist_id: int) -> tuple[bool, str]:
+    """Waliduje i zapisuje zdjęcie profilowe terapeuty w formacie JPG (400x400 px)."""
+    if file_storage is None or not file_storage.filename:
+        return False, "Nie wybrano pliku ze zdjęciem."
+
+    ext = os.path.splitext(file_storage.filename.strip().lower())[1]
+    if ext not in ALLOWED_AVATAR_EXTENSIONS:
+        return False, "Dozwolone formaty zdjęcia to: JPG, PNG lub WEBP."
+
+    raw_bytes = file_storage.read(MAX_AVATAR_BYTES + 1)
+    if not raw_bytes:
+        return False, "Wybrany plik jest pusty."
+    if len(raw_bytes) > MAX_AVATAR_BYTES:
+        return False, "Maksymalny rozmiar zdjęcia wynosi 20 MB."
+
+    target_path = _get_therapist_avatar_path(therapist_id)
+    os.makedirs(os.path.dirname(target_path), exist_ok=True)
+
+    try:
+        from PIL import Image, ImageOps
+
+        with Image.open(io.BytesIO(raw_bytes)) as img:
+            img = ImageOps.exif_transpose(img)
+            if img.mode in ("RGBA", "LA", "P"):
+                rgba = img.convert("RGBA")
+                background = Image.new("RGB", rgba.size, (255, 255, 255))
+                background.paste(rgba, mask=rgba.split()[-1])
+                rgb_img = background
+            else:
+                rgb_img = img.convert("RGB")
+
+            fitted = ImageOps.fit(
+                rgb_img,
+                (400, 400),
+                method=Image.Resampling.LANCZOS,
+                centering=(0.5, 0.25),
+            )
+            fitted.save(target_path, format="JPEG", quality=88, optimize=True)
+    except ImportError:
+        with open(target_path, "wb") as f:
+            f.write(raw_bytes)
+    except Exception:
+        return False, "Nie udało się odczytać pliku graficznego. Upewnij się, że plik nie jest uszkodzony."
+
+    return True, "Zdjęcie profilowe zostało zaktualizowane."
 
 
 def _format_visits_count_label(count: int) -> str:
@@ -595,6 +660,7 @@ def manage_schedule():
         is_admin_preview=False,
     )
 
+
 # ==============================================================================
 # 3. ODWOŁANIE WIZYTY, ODWOŁANIE CAŁEGO DNIA I PRZEŁOŻENIE WIZYTY
 # ==============================================================================
@@ -1000,7 +1066,7 @@ def settle_onsite_route(reservation_id: int):
 
 
 # ==============================================================================
-# 5. PROFIL TERAPEUTY (PODGLĄD I EDYCJA DANYCH KONTAKTOWYCH)
+# 5. PROFIL TERAPEUTY (PODGLĄD I EDYCJA DANYCH KONTAKTOWYCH ORAZ AVATARA)
 # ==============================================================================
 @therapist_bp.route("/profile", methods=["GET", "POST"])
 @login_required
@@ -1058,6 +1124,7 @@ def profile():
         else "0.00"
     )
     start_in_edit_mode = request.args.get("edit") == "1"
+    avatar_version = _get_therapist_avatar_version(therapist.therapist_id)
 
     return render_template(
         "therapist/profile.html",
@@ -1066,4 +1133,42 @@ def profile():
         active_specializations=active_specializations,
         wallet_balance=wallet_balance,
         start_in_edit_mode=start_in_edit_mode,
+        avatar_version=avatar_version,
     )
+
+
+@therapist_bp.route("/profile/avatar", methods=["POST"])
+@login_required
+@role_required("therapist")
+def upload_avatar():
+    """Wgrywa lub podmienia zdjęcie profilowe zalogowanego terapeuty."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    avatar_file = request.files.get("avatar_file")
+    ok, message = _save_therapist_avatar_file(avatar_file, therapist.therapist_id)
+    flash(message, "success" if ok else "danger")
+    return redirect(url_for("therapist.profile"))
+
+
+@therapist_bp.route("/profile/avatar/delete", methods=["POST"])
+@login_required
+@role_required("therapist")
+def delete_avatar():
+    """Usuwa zdjęcie profilowe zalogowanego terapeuty."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return redirect(url_for("auth.login"))
+
+    target_path = _get_therapist_avatar_path(therapist.therapist_id)
+    try:
+        if os.path.isfile(target_path):
+            os.remove(target_path)
+            flash("Zdjęcie profilowe zostało usunięte.", "info")
+        else:
+            flash("Nie masz obecnie ustawionego zdjęcia profilowego.", "warning")
+    except OSError:
+        flash("Wystąpił błąd podczas usuwania zdjęcia z serwera.", "danger")
+
+    return redirect(url_for("therapist.profile"))

@@ -2,7 +2,7 @@ from datetime import date, datetime
 from decimal import Decimal
 import re
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, url_for
+from flask import Blueprint, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
@@ -58,6 +58,9 @@ def _resolve_patient_for_view() -> Patient | None:
     W trybie podglądu administratora zwraca pierwszego aktywnego pacjenta z bazy,
     dzięki czemu admin może podejrzeć działanie panelu i profilu bez przelogowywania.
     """
+    if not current_user.is_authenticated:
+        return None
+
     if current_user.is_patient and current_user.patient is not None:
         return current_user.patient
 
@@ -74,7 +77,7 @@ def _resolve_patient_for_view() -> Patient | None:
 
 def _guard_admin_readonly(redirect_endpoint: str, **redirect_kwargs):
     """Blokuje operacje zapisu (POST), gdy administrator przegląda panel pacjenta."""
-    if current_user.is_admin:
+    if current_user.is_authenticated and current_user.is_admin:
         flash("Tryb podglądu administratora jest tylko do odczytu.", "info")
         return redirect(url_for(redirect_endpoint, **redirect_kwargs))
     return None
@@ -165,19 +168,23 @@ def dashboard():
 
 
 # ==============================================================================
-# 2. ZAPISY NA WIZYTĘ — WYBÓR SPECJALIZACJI I TERAPEUTY
+# 2. ZAPISY NA WIZYTĘ — WYBÓR SPECJALIZACJI I TERAPEUTY (RÓWNIEŻ DLA GOŚCI)
 # ==============================================================================
 @patient_bp.route("/book")
-@login_required
-@role_required("patient", "admin")
 def book_select():
-    """Krok 1 zapisów: wybór specjalizacji oraz dostępnego terapeuty."""
-    patient = _resolve_patient_for_view()
-    if patient is None:
-        flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
-        return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
+    """Krok 1 zapisów / sprawdzania terminów: wybór specjalizacji oraz dostępnego terapeuty."""
+    patient = None
+    if current_user.is_authenticated:
+        if not (current_user.is_patient or current_user.is_admin):
+            return redirect(url_for("therapist.dashboard" if current_user.is_therapist else "root_index"))
 
-    ensure_patient_wallet_ready(patient.patient_id)
+        patient = _resolve_patient_for_view()
+        if patient is None:
+            flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
+            return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
+
+        ensure_patient_wallet_ready(patient.patient_id)
+
     specializations = get_active_specializations()
 
     selected_spec_id = request.args.get("specialization_id", type=int)
@@ -202,17 +209,20 @@ def book_select():
 
 
 # ==============================================================================
-# 3. ZAPISY NA WIZYTĘ — KALENDARZ DOSTĘPNYCH TERMINÓW
+# 3. ZAPISY NA WIZYTĘ — KALENDARZ DOSTĘPNYCH TERMINÓW (RÓWNIEŻ DLA GOŚCI)
 # ==============================================================================
 @patient_bp.route("/book/<int:therapist_id>")
-@login_required
-@role_required("patient", "admin")
 def book_calendar(therapist_id: int):
-    """Krok 2 zapisów: wybór dnia i godziny konsultacji u wybranego terapeuty."""
-    patient = _resolve_patient_for_view()
-    if patient is None:
-        flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
-        return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
+    """Krok 2 zapisów / sprawdzania terminów: wybór dnia i godziny konsultacji."""
+    patient = None
+    if current_user.is_authenticated:
+        if not (current_user.is_patient or current_user.is_admin):
+            return redirect(url_for("therapist.dashboard" if current_user.is_therapist else "root_index"))
+
+        patient = _resolve_patient_for_view()
+        if patient is None:
+            flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
+            return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
 
     therapist = get_therapist_by_id(therapist_id)
     if therapist is None:
@@ -258,6 +268,27 @@ def book_calendar(therapist_id: int):
         schedule_rules=CLINIC_SCHEDULE_TABLE,
         calendar_ui=CALENDAR_UI_TABLE,
     )
+
+
+@patient_bp.route("/book/login-redirect")
+def guest_login_redirect():
+    """Przekierowuje niezalogowanego użytkownika do logowania bez blokowania żadnego terminu."""
+    if current_user.is_authenticated:
+        if current_user.is_patient or current_user.is_admin:
+            return redirect(url_for("patient.book_select"))
+        return redirect(url_for("root_index"))
+
+    therapist_id = request.args.get("therapist_id", type=int)
+    specialization_id = request.args.get("specialization_id", type=int)
+
+    if therapist_id and specialization_id:
+        session["guest_booking_redirect"] = {
+            "therapist_id": therapist_id,
+            "specialization_id": specialization_id,
+        }
+
+    flash("Zaloguj się na konto pacjenta (lub utwórz konto), a następnie wybierz termin wizyty.", "info")
+    return redirect(url_for("auth.login"))
 
 
 @patient_bp.route("/book/confirm", methods=["POST"])
