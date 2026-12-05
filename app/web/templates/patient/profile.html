@@ -101,6 +101,11 @@
                 <button type="button" id="cancelEditModeBtn" class="btn-secondary btn-inline" hidden>
                     Anuluj
                 </button>
+                {% if current_user.is_patient or current_user.is_therapist %}
+                    <button type="button" id="openChangePasswordModalBtn" class="btn-secondary btn-inline">
+                        Zmień hasło
+                    </button>
+                {% endif %}
             </div>
         {% endif %}
     </form>
@@ -216,4 +221,6 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 </script>
 {% endif %}
+
+{% include "change_password.html" %}
 {% endblock %}
