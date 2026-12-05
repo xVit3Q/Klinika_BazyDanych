@@ -190,27 +190,54 @@ def save_therapist_schedule_for_days(
 
         day_start = datetime.combine(work_date, time.min)
         day_end = datetime.combine(work_date, time.max)
+        new_start = datetime.combine(work_date, time(hour=start_hour, minute=0))
+        new_end = datetime.combine(work_date, time(hour=end_hour, minute=0))
 
-        existing_schedules = db.session.scalars(
-            db.select(Schedule).where(
-                Schedule.therapist_id == therapist_id,
-                Schedule.is_active.is_(True),
-                Schedule.start_at >= day_start,
-                Schedule.start_at <= day_end,
-            )
-        ).all()
+        existing_schedules = list(
+            db.session.scalars(
+                db.select(Schedule).where(
+                    Schedule.therapist_id == therapist_id,
+                    Schedule.is_active.is_(True),
+                    Schedule.start_at >= day_start,
+                    Schedule.start_at <= day_end,
+                )
+            ).all()
+        )
 
-        has_active_visits = any(
-            r.is_active
+        active_reservations = [
+            r
+            for sched in existing_schedules
+            for r in sched.reservations
+            if r.is_active
             and (
                 r.status == "CONFIRMED"
                 or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
             )
-            for sched in existing_schedules
-            for r in sched.reservations
-        )
-        if has_active_visits:
-            skipped_dates.append(work_date.strftime("%d.%m.%Y"))
+        ]
+
+        if active_reservations:
+            earliest_visit = min(r.start_at for r in active_reservations)
+            latest_visit = max(r.end_at for r in active_reservations)
+
+            # Blokujemy tylko wtedy, gdy nowe godziny nie obejmują wszystkich już umówionych wizyt
+            if new_start > earliest_visit or new_end < latest_visit:
+                skipped_dates.append(
+                    f"{work_date.strftime('%d.%m.%Y')} (wizyty w godz. "
+                    f"{earliest_visit.strftime('%H:%M')}–{latest_visit.strftime('%H:%M')})"
+                )
+                continue
+
+            # Aktualizujemy istniejący rekord grafiku w miejscu, zachowując powiązanie Reservation.schedule_id
+            primary_sched = existing_schedules[0]
+            primary_sched.start_at = new_start
+            primary_sched.end_at = new_end
+
+            for extra_sched in existing_schedules[1:]:
+                for res in extra_sched.reservations:
+                    res.schedule_id = primary_sched.schedule_id
+                extra_sched.is_active = False
+
+            saved_count += 1
             continue
 
         for old_sched in existing_schedules:
@@ -219,8 +246,8 @@ def save_therapist_schedule_for_days(
         db.session.add(
             Schedule(
                 therapist_id=therapist_id,
-                start_at=datetime.combine(work_date, time(hour=start_hour, minute=0)),
-                end_at=datetime.combine(work_date, time(hour=end_hour, minute=0)),
+                start_at=new_start,
+                end_at=new_end,
                 is_active=True,
             )
         )
@@ -237,16 +264,86 @@ def save_therapist_schedule_for_days(
     if saved_count == 0 and skipped_dates:
         return (
             False,
-            f"Nie zmieniono grafiku dla dni ({', '.join(skipped_dates)}), ponieważ są tam już umówione lub rezerwowane wizyty.",
+            f"Nie zmieniono grafiku dla dni ({', '.join(skipped_dates)}), ponieważ nowe godziny nie obejmują umówionych wizyt.",
         )
 
     msg = f"Zapisano godziny pracy ({start_hour:02d}:00–{end_hour:02d}:00) dla {saved_count} dni."
     if holiday_dates:
         msg += f" Pominięto święta / dni wolne: {', '.join(holiday_dates)}."
     if skipped_dates:
-        msg += f" Pominięto dni z aktywnymi wizytami: {', '.join(skipped_dates)}."
+        msg += f" Pominięto dni kolidujące z wizytami: {', '.join(skipped_dates)}."
     return True, msg
 
+
+def clear_therapist_schedule_for_days(
+    therapist_id: int,
+    selected_dates: list[date],
+) -> tuple[bool, str]:
+    """Usuwa godziny pracy (ustawia dzień wolny) dla zaznaczonych dni bez aktywnych wizyt."""
+    if not selected_dates:
+        return False, "Zaznacz w kalendarzu przynajmniej jeden dzień do wyczyszczenia."
+
+    now = datetime.now()
+    today = now.date()
+
+    if any(d < today for d in selected_dates):
+        return False, "Nie można modyfikować grafiku dla dni, które już minęły."
+
+    release_expired_pending_reservations(commit=False)
+
+    cleared_count = 0
+    skipped_with_visits: list[str] = []
+
+    for work_date in sorted(set(selected_dates)):
+        day_start = datetime.combine(work_date, time.min)
+        day_end = datetime.combine(work_date, time.max)
+
+        existing_schedules = list(
+            db.session.scalars(
+                db.select(Schedule).where(
+                    Schedule.therapist_id == therapist_id,
+                    Schedule.is_active.is_(True),
+                    Schedule.start_at >= day_start,
+                    Schedule.start_at <= day_end,
+                )
+            ).all()
+        )
+        if not existing_schedules:
+            continue
+
+        has_active_visits = any(
+            r.is_active
+            and (
+                r.status == "CONFIRMED"
+                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+            )
+            for sched in existing_schedules
+            for r in sched.reservations
+        )
+        if has_active_visits:
+            skipped_with_visits.append(work_date.strftime("%d.%m.%Y"))
+            continue
+
+        for sched in existing_schedules:
+            sched.is_active = False
+        cleared_count += 1
+
+    db.session.commit()
+
+    if cleared_count == 0 and skipped_with_visits:
+        return (
+            False,
+            f"Nie usunięto grafiku dla dni ({', '.join(skipped_with_visits)}), ponieważ są w nich umówione wizyty. "
+            f"Użyj opcji 'Odwołaj cały dzień' w podglądzie dnia, aby anulować wizyty i zwrócić środki.",
+        )
+
+    if cleared_count == 0:
+        return False, "Zaznaczone dni nie miały ustawionych godzin pracy."
+
+    msg = f"Ustawiono jako wolne (usunięto godziny pracy) dla {cleared_count} dni."
+    if skipped_with_visits:
+        msg += f" Pominięto dni z wizytami: {', '.join(skipped_with_visits)}."
+    return True, msg
 
 def cancel_therapist_day(therapist_id: int, work_date: date) -> tuple[bool, str]:
     """

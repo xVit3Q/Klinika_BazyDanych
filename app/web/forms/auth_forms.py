@@ -10,12 +10,12 @@ from app.database.repositories import UserRepository
 
 
 class LoginForm(FlaskForm):
-    """Formularz logowania — przyjmuje login 'admin' lub adres e-mail użytkownika."""
+    """Formularz logowania — przyjmuje adres e-mail użytkownika."""
 
     email = StringField(
-        "Login lub adres e-mail",
+        "Adres e-mail",
         validators=[
-            DataRequired(message="Podaj login lub adres e-mail."),
+            DataRequired(message="Podaj adres e-mail."),
             Length(max=255),
         ],
     )

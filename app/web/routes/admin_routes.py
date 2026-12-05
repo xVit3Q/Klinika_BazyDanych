@@ -34,6 +34,7 @@ from app.web.services.schedule_service import (
     build_therapist_month_calendar,
     cancel_single_reservation,
     cancel_therapist_day,
+    clear_therapist_schedule_for_days,
     get_hour_choices,
     get_today_schedule_constraints,
     save_therapist_schedule_for_days,
@@ -561,32 +562,40 @@ def manage_therapist_schedule(therapist_id: int):
         )
 
     if form.validate_on_submit():
-        parsed_dates = form.parse_selected_dates()
+            parsed_dates = form.parse_selected_dates()
+            action = request.form.get("action", "save").strip()
 
-        try:
-            success, message = save_therapist_schedule_for_days(
-                therapist_id=therapist_id,
-                selected_dates=parsed_dates,
-                start_hour=form.start_hour.data,
-                end_hour=form.end_hour.data,
-            )
-            if success:
-                flash(message, "success")
-                first_day = min(parsed_dates)
-                return redirect(
-                    url_for(
-                        "admin.therapist_details",
+            try:
+                if action == "clear":
+                    success, message = clear_therapist_schedule_for_days(
                         therapist_id=therapist_id,
-                        tab="schedule",
-                        year=first_day.year,
-                        month=first_day.month,
-                        day=first_day.isoformat(),
+                        selected_dates=parsed_dates,
                     )
-                )
-            flash(message, "danger")
-        except SQLAlchemyError:
-            db.session.rollback()
-            flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
+                else:
+                    success, message = save_therapist_schedule_for_days(
+                        therapist_id=therapist_id,
+                        selected_dates=parsed_dates,
+                        start_hour=form.start_hour.data,
+                        end_hour=form.end_hour.data,
+                    )
+
+                if success:
+                    flash(message, "success")
+                    first_day = min(parsed_dates)
+                    return redirect(
+                        url_for(
+                            "admin.therapist_details",
+                            therapist_id=therapist_id,
+                            tab="schedule",
+                            year=first_day.year,
+                            month=first_day.month,
+                            day=first_day.isoformat(),
+                        )
+                    )
+                flash(message, "danger")
+            except SQLAlchemyError:
+                db.session.rollback()
+                flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
 
     calendar_data = build_therapist_month_calendar(
         therapist=therapist,

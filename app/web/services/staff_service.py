@@ -3,20 +3,24 @@ import secrets
 from datetime import datetime
 from typing import Any
 
-from sqlalchemy import func
+from sqlalchemy import and_, func, or_
 from sqlalchemy.orm import joinedload
 
 from app.clinic_settings import get_specialization_config
 from app.database import db
 from app.database.models import (
+    Reservation,
+    Schedule,
     Specialization,
     Therapist,
     TherapistSpecialization,
     User,
 )
+from app.web.services.notification_service import create_notification
 from app.web.services.payment_service import (
     ensure_therapist_wallet_ready,
     initialize_therapist_wallet,
+    refund_reservation_if_paid,
 )
 
 _POLISH_CHAR_MAP = str.maketrans(
@@ -256,18 +260,107 @@ def create_therapist_with_account(
 
 
 def deactivate_therapist(therapist_id: int) -> tuple[bool, str]:
-    """Dezaktywuje terapeutę (soft-delete is_active = False) z zachowaniem historii."""
+    """Dezaktywuje terapeutę (soft-delete is_active = False), anuluje przyszłe wizyty i zwraca środki."""
     therapist = db.session.scalars(
         db.select(Therapist)
         .where(Therapist.therapist_id == therapist_id)
         .options(joinedload(Therapist.user))
+        .with_for_update()
     ).first()
 
     if therapist is None:
         return False, "Nie znaleziono terapeuty."
 
+    now = datetime.now()
+
+    # 1. Dezaktywacja przyszłych dyżurów terapeuty
+    future_schedules = db.session.scalars(
+        db.select(Schedule).where(
+            Schedule.therapist_id == therapist_id,
+            Schedule.is_active.is_(True),
+            Schedule.end_at >= now,
+        )
+    ).all()
+    for sch in future_schedules:
+        sch.is_active = False
+
+    # 2. Pobranie aktywnych rezerwacji terapeuty (PENDING oraz przyszłych CONFIRMED)
+    reservations = db.session.scalars(
+        db.select(Reservation)
+        .join(
+            TherapistSpecialization,
+            Reservation.therapist_specialization_id
+            == TherapistSpecialization.therapist_specialization_id,
+        )
+        .where(
+            TherapistSpecialization.therapist_id == therapist_id,
+            Reservation.is_active.is_(True),
+            or_(
+                Reservation.status == "PENDING",
+                and_(Reservation.status == "CONFIRMED", Reservation.end_at >= now),
+            ),
+        )
+        .options(
+            joinedload(Reservation.patient),
+            joinedload(Reservation.payments),
+            joinedload(Reservation.therapist_specialization).joinedload(
+                TherapistSpecialization.specialization
+            ),
+        )
+        .with_for_update()
+    ).unique().all()
+
+    for res in reservations:
+        if res.status == "PENDING":
+            res.status = "CANCELLED"
+            res.is_active = False
+            res.hold_expires_at = None
+            res.cancelled_at = now
+            res.cancellation_reason = (
+                f"Terapeuta {therapist.user.full_name} zakończył współpracę z kliniką."
+            )
+            for p in res.payments:
+                if p.status == "PENDING":
+                    p.status = "CANCELLED"
+                    p.is_code_used = True
+                    p.is_active = False
+        else:
+            visit_label = (
+                f"{res.start_at.strftime('%d.%m.%Y')} "
+                f"({res.start_at.strftime('%H:%M')}–{res.end_at.strftime('%H:%M')})"
+            )
+            spec_name = (
+                res.therapist_specialization.specialization.name
+                if res.therapist_specialization and res.therapist_specialization.specialization
+                else "Konsultacja"
+            )
+            was_refunded, refund_amount = refund_reservation_if_paid(
+                reservation=res,
+                cancellation_reason=(
+                    f"Wizyta odwołana — terapeuta {therapist.user.full_name} zakończył współpracę z kliniką."
+                ),
+                force_refund=True,
+            )
+            if res.patient and res.patient.user_id:
+                refund_note = (
+                    f" Na Twoje konto zwrócono pełną kwotę {refund_amount:.2f} PLN."
+                    if was_refunded
+                    else ""
+                )
+                create_notification(
+                    user_id=res.patient.user_id,
+                    category="CANCELLED",
+                    title=f"Wizyta odwołana ({spec_name})",
+                    message=(
+                        f"Twoja wizyta w dniu {visit_label} u specjalisty {therapist.user.full_name} "
+                        f"została odwołana z powodu zakończenia współpracy z kliniką.{refund_note}"
+                    ),
+                )
+
+    # Poza pętlą — wykona się również wtedy, gdy terapeuta nie miał żadnych wizyt
     therapist.is_active = False
     if therapist.user is not None:
         therapist.user.is_active = False
+
     db.session.commit()
     return True, f"Dezaktywowano terapeutę {therapist.user.full_name} (można go przywrócić przy ponownym dodawaniu)."

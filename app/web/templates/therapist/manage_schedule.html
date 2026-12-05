@@ -120,8 +120,12 @@
                 {{ form.end_hour(class="form-control", id="endHourSelect") }}
             </div>
         </div>
-
-        {{ form.submit(class="btn-primary") }}
+        <div class="action-buttons" style="margin-top: 0.75rem;">
+            {{ form.submit(class="btn-primary") }}
+            <button type="submit" name="action" value="clear" class="btn-secondary">
+                Ustaw zaznaczone dni jako wolne (usuń godziny)
+            </button>
+        </div>
     </form>
 </section>
 

@@ -26,11 +26,17 @@ from app.web.services.booking_service import (
 from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 from app.web.services.notification_service import create_notification
 from app.web.services.payment_service import refund_reservation_if_paid
+from app.web.forms.admin_forms import ManageScheduleForm
 from app.web.services.schedule_service import (
     POLISH_MONTHS,
     POLISH_WEEKDAYS,
+    build_therapist_month_calendar,
     calculate_available_slots,
+    clear_therapist_schedule_for_days,
+    get_hour_choices,
+    get_today_schedule_constraints,
     release_expired_pending_reservations,
+    save_therapist_schedule_for_days,
 )
 
 try:
@@ -498,164 +504,96 @@ def dashboard():
 @login_required
 @role_required("therapist")
 def manage_schedule():
-    """Widok dodawania i edycji godzin pracy terapeuty w wybranych dniach kalendarza."""
+    """Widok dodawania, wydłużania i czyszczenia godzin pracy terapeuty."""
     therapist = current_user.therapist
     if therapist is None:
         return redirect(url_for("auth.login"))
 
     today = date.today()
-    year = request.values.get("year", default=today.year, type=int)
-    month = request.values.get("month", default=today.month, type=int)
+    year = request.args.get("year", default=today.year, type=int)
+    month = request.args.get("month", default=today.month, type=int)
     if not (1 <= month <= 12):
         month = today.month
-    selected_day = request.args.get("day", default=None, type=str)
 
-    if request.method == "POST":
-        raw_dates = request.form.getlist("work_dates")
-        if not raw_dates:
-            single_date = request.form.get("work_date", "").strip()
-            if single_date:
-                raw_dates = [d.strip() for d in single_date.split(",") if d.strip()]
+    today_constraints = get_today_schedule_constraints()
+    hour_choices = get_hour_choices()
 
+    form = ManageScheduleForm()
+    form.start_hour.choices = hour_choices[:-1]
+    form.end_hour.choices = hour_choices[1:]
+
+    if request.method == "GET":
+        default_start = CLINIC_SCHEDULE_TABLE["default_shift_start_hour"]
+        prefill_day = request.args.get("day", "").strip()
+        if prefill_day:
+            try:
+                parsed_prefill = date.fromisoformat(prefill_day)
+                if parsed_prefill > today or (
+                    parsed_prefill == today and today_constraints["can_schedule_today"]
+                ):
+                    form.selected_dates.data = prefill_day
+                    if parsed_prefill == today:
+                        default_start = max(
+                            default_start, today_constraints["earliest_today_start_hour"]
+                        )
+            except ValueError:
+                pass
+
+        form.start_hour.data = default_start
+        form.end_hour.data = max(
+            default_start + 1, CLINIC_SCHEDULE_TABLE["default_shift_end_hour"]
+        )
+
+    if form.validate_on_submit():
+        parsed_dates = form.parse_selected_dates()
         action = request.form.get("action", "save").strip()
-        start_time_str = request.form.get("start_time", "").strip()
-        end_time_str = request.form.get("end_time", "").strip()
-
-        if not raw_dates:
-            flash("Wybierz co najmniej jeden dzień w kalendarzu.", "warning")
-            return redirect(url_for("therapist.manage_schedule", year=year, month=month))
 
         try:
-            parsed_dates: list[date] = []
-            for d_str in raw_dates:
-                d_obj = date.fromisoformat(d_str)
-                if d_obj >= today:
-                    parsed_dates.append(d_obj)
-
-            if not parsed_dates:
-                flash("Nie można modyfikować grafiku dla dni, które już minęły.", "danger")
-                return redirect(url_for("therapist.manage_schedule", year=year, month=month))
-
             if action == "clear":
-                removed_count = 0
-                for d_obj in parsed_dates:
-                    d_start = datetime.combine(d_obj, time.min)
-                    d_end = datetime.combine(d_obj, time.max)
-                    active_res = db.session.scalars(
-                        db.select(Reservation)
-                        .join(Schedule, Reservation.schedule_id == Schedule.schedule_id)
-                        .where(
-                            Schedule.therapist_id == therapist.therapist_id,
-                            Reservation.is_active.is_(True),
-                            Reservation.status.in_(["CONFIRMED", "PENDING"]),
-                            Reservation.start_at >= d_start,
-                            Reservation.start_at <= d_end,
-                        )
-                    ).first()
-                    if active_res is not None:
-                        flash(
-                            f"Dzień {d_obj.strftime('%d.%m.%Y')} zawiera aktywne rezerwacje — "
-                            f"użyj opcji 'Odwołaj cały dzień' w podglądzie grafiku.",
-                            "warning",
-                        )
-                        continue
+                success, message = clear_therapist_schedule_for_days(
+                    therapist_id=therapist.therapist_id,
+                    selected_dates=parsed_dates,
+                )
+            else:
+                success, message = save_therapist_schedule_for_days(
+                    therapist_id=therapist.therapist_id,
+                    selected_dates=parsed_dates,
+                    start_hour=form.start_hour.data,
+                    end_hour=form.end_hour.data,
+                )
 
-                    day_schedules = db.session.scalars(
-                        db.select(Schedule).where(
-                            Schedule.therapist_id == therapist.therapist_id,
-                            Schedule.is_active.is_(True),
-                            Schedule.start_at >= d_start,
-                            Schedule.start_at <= d_end,
-                        )
-                    ).all()
-                    for sch in day_schedules:
-                        sch.is_active = False
-                        removed_count += 1
-
-                db.session.commit()
-                if removed_count > 0:
-                    flash("Usunięto dyżury w wybranych wolnych dniach.", "success")
+            if success:
+                flash(message, "success")
+                first_day = min(parsed_dates)
                 return redirect(
-                    url_for("therapist.dashboard", tab="schedule", year=year, month=month)
-                )
-
-            sh, sm = map(int, start_time_str.split(":"))
-            eh, em = map(int, end_time_str.split(":"))
-            start_t = time(sh, sm)
-            end_t = time(eh, em)
-
-            if end_t <= start_t:
-                flash("Godzina zakończenia dyżuru musi być późniejsza niż rozpoczęcia.", "danger")
-                return redirect(url_for("therapist.manage_schedule", year=year, month=month))
-
-            saved_days = 0
-            for d_obj in parsed_dates:
-                day_off = get_day_off_entry(d_obj, therapist_id=therapist.therapist_id)
-                if day_off is not None:
-                    flash(
-                        f"Pominięto dzień {d_obj.strftime('%d.%m.%Y')} ({day_off.name} — dzień wolny od pracy).",
-                        "warning",
-                    )
-                    continue
-
-                shift_start = datetime.combine(d_obj, start_t)
-                shift_end = datetime.combine(d_obj, end_t)
-
-                overlapping = db.session.scalars(
-                    db.select(Schedule).where(
-                        Schedule.therapist_id == therapist.therapist_id,
-                        Schedule.is_active.is_(True),
-                        Schedule.start_at < shift_end,
-                        Schedule.end_at > shift_start,
-                    )
-                ).all()
-
-                for old_sch in overlapping:
-                    shift_start = min(shift_start, old_sch.start_at)
-                    shift_end = max(shift_end, old_sch.end_at)
-                    old_sch.is_active = False
-
-                db.session.add(
-                    Schedule(
-                        therapist_id=therapist.therapist_id,
-                        start_at=shift_start,
-                        end_at=shift_end,
-                        is_active=True,
+                    url_for(
+                        "therapist.dashboard",
+                        tab="schedule",
+                        year=first_day.year,
+                        month=first_day.month,
+                        day=first_day.isoformat(),
                     )
                 )
-                saved_days += 1
-
-            db.session.commit()
-            if saved_days > 0:
-                flash(
-                    f"Zapisano grafik pracy dla {saved_days} {'dnia' if saved_days == 1 else 'dni'}.",
-                    "success",
-                )
-            return redirect(
-                url_for("therapist.dashboard", tab="schedule", year=year, month=month)
-            )
-        except (ValueError, SQLAlchemyError):
+            flash(message, "danger")
+        except SQLAlchemyError:
             db.session.rollback()
-            flash("Wystąpił błąd podczas zapisywania grafiku pracy.", "danger")
-            return redirect(url_for("therapist.manage_schedule", year=year, month=month))
+            flash("Błąd bazy danych podczas zapisywania grafiku.", "danger")
 
-    calendar_data = _build_therapist_schedule_calendar(
+    calendar_data = build_therapist_month_calendar(
         therapist=therapist,
         year=year,
         month=month,
-        selected_day_str=selected_day,
     )
 
     return render_template(
         "therapist/manage_schedule.html",
         therapist=therapist,
+        form=form,
         calendar_data=calendar_data,
-        selected_day=selected_day,
-        today_iso=today.isoformat(),
         schedule_rules=CLINIC_SCHEDULE_TABLE,
+        today_constraints=today_constraints,
         is_admin_preview=False,
     )
-
 
 # ==============================================================================
 # 3. ODWOŁANIE WIZYTY, ODWOŁANIE CAŁEGO DNIA I PRZEŁOŻENIE WIZYTY

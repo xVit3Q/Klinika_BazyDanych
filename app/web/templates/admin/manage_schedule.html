@@ -56,6 +56,12 @@
             {% for day in week %}
                 {% if day is none %}
                     <div class="calendar-cell calendar-empty"></div>
+                {% elif day.is_holiday %}
+                    <div class="calendar-cell cal-status-red cal-disabled"
+                         title="Dzień wolny od pracy: {{ day.status_label }}">
+                        <div class="cal-day-num">{{ day.day_number }}</div>
+                        <div class="cal-day-label">{{ day.status_label }}</div>
+                    </div>
                 {% elif day.is_past %}
                     {# Dni, które już minęły, są wyszarzone i nieklikalne #}
                     <div class="calendar-cell picker-day-past">
@@ -122,8 +128,12 @@
                 {{ form.end_hour(class="form-control") }}
             </div>
         </div>
-
-        {{ form.submit(class="btn-primary") }}
+        <div class="action-buttons" style="margin-top: 0.75rem;">
+            {{ form.submit(class="btn-primary") }}
+            <button type="submit" name="action" value="clear" class="btn-secondary">
+                Ustaw zaznaczone dni jako wolne (usuń godziny)
+            </button>
+        </div>
     </form>
 </section>
 
@@ -222,5 +232,6 @@ document.addEventListener("DOMContentLoaded", function () {
 
     syncUI();
 });
+
 </script>
 {% endblock %}
