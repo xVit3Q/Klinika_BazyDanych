@@ -10,3 +10,5 @@ email-validator==2.2.0
 python-dotenv==1.0.1
 holidays==0.110
 Pillow==13.0.0
+pytest==9.2.0
+pytest-playwright==0.10.0

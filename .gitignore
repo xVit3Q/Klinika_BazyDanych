@@ -1,0 +1,22 @@
+# Środowisko wirtualne Pythona
+.venv/
+venv/
+env/
+
+# Skompilowane pliki i pamięć podręczna Pythona
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Testy automatyczne (pytest i Playwright)
+.pytest_cache/
+.coverage
+htmlcov/
+test-results/
+playwright-report/
+
+# Pliki edytorów i systemu operacyjnego
+.vscode/
+.idea/
+.DS_Store
+Thumbs.db

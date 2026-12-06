@@ -1,0 +1,174 @@
+import time
+from playwright.sync_api import Page, expect
+
+
+def _login(page: Page, base_url: str, login_value: str, password_value: str) -> None:
+    """Pomocnicza funkcja wypełniająca formularz logowania."""
+    page.goto(f"{base_url}/auth/login")
+    login_input = page.locator(
+        "input[name='email'], input[name='login'], input[name='username'], input[type='email'], input[type='text']"
+    ).first
+    password_input = page.locator("input[type='password']").first
+
+    login_input.fill(login_value)
+    password_input.fill(password_value)
+    page.locator("button[type='submit'], input[type='submit']").first.click()
+
+
+def test_home_page_loads_with_specializations(page: Page, base_url: str) -> None:
+    """
+    Test strony głównej:
+    Niezalogowany użytkownik ma podgląd oferty kliniki i aktywnych specjalizacji.
+    """
+    page.goto(f"{base_url}/")
+    expect(page.locator("body")).to_contain_text("KlinikaMed")
+    expect(page.locator("body")).to_contain_text("Fizjoterapia")
+
+
+def test_registration_rejects_duplicate_email(page: Page, base_url: str) -> None:
+    """
+    Test walidacji (Transakcja 0 / WF.01):
+    Próba rejestracji na adres e-mail istniejący już w bazie musi zostać zablokowana.
+    """
+    page.goto(f"{base_url}/auth/register")
+
+    if page.locator("input[name='first_name']").count() > 0:
+        page.locator("input[name='first_name']").fill("Test")
+    if page.locator("input[name='last_name']").count() > 0:
+        page.locator("input[name='last_name']").fill("Duplikat")
+
+    page.locator("input[name='email'], input[type='email']").first.fill("pacjent1@example.com")
+
+    password_fields = page.locator("input[type='password']")
+    password_fields.nth(0).fill("NoweHaslo123!")
+    if password_fields.count() > 1:
+        password_fields.nth(1).fill("NoweHaslo123!")
+
+    page.locator("button[type='submit'], input[type='submit']").first.click()
+    expect(page).to_have_url(f"{base_url}/auth/register")
+
+
+def test_registration_creates_new_patient_account(page: Page, base_url: str) -> None:
+    """
+    Test pełnej transakcji rejestracji (Transakcja 0):
+    Poprawne dane tworzą nowy rekord w tabelach `users` i `patients` oraz przekierowują z formularza.
+    """
+    unique_email = f"pacjent_e2e_{time.time_ns()}@example.com"
+    page.goto(f"{base_url}/auth/register")
+
+    if page.locator("input[name='first_name']").count() > 0:
+        page.locator("input[name='first_name']").fill("Ewa")
+    if page.locator("input[name='last_name']").count() > 0:
+        page.locator("input[name='last_name']").fill("Testowa")
+
+    page.locator("input[name='email'], input[type='email']").first.fill(unique_email)
+
+    phone_input = page.locator("input[name='phone_number'], input[name='phone']")
+    if phone_input.count() > 0:
+        phone_input.first.fill("+48 500 600 700")
+
+    birth_input = page.locator("input[name='birth_date'], input[name='date_of_birth']")
+    if birth_input.count() > 0:
+        birth_input.first.fill("1999-05-15")
+
+    password_fields = page.locator("input[type='password']")
+    password_fields.nth(0).fill("SilneHaslo123!")
+    if password_fields.count() > 1:
+        password_fields.nth(1).fill("SilneHaslo123!")
+
+    page.locator("button[type='submit'], input[type='submit']").first.click()
+    assert "/auth/register" not in page.url
+
+
+def test_login_rejects_invalid_password(page: Page, base_url: str) -> None:
+    """
+    Test uwierzytelniania (WB.01 / WF.02):
+    Podanie nieprawidłowego hasła zatrzymuje użytkownika na stronie logowania.
+    """
+    _login(page, base_url, "pacjent1@example.com", "ZleHaslo999!")
+    expect(page).to_have_url(f"{base_url}/auth/login")
+
+
+def test_guest_and_patient_cannot_access_restricted_panels(page: Page, base_url: str) -> None:
+    """
+    Test kontroli dostępu (RBAC):
+    Gość jest przekierowywany do logowania, a zalogowany pacjent otrzymuje blokadę 403 Forbidden.
+    """
+    page.goto(f"{base_url}/admin/")
+    assert "/auth/login" in page.url
+
+    _login(page, base_url, "pacjent1@example.com", "Pacjent123!")
+    assert "/patient" in page.url
+
+    admin_resp = page.goto(f"{base_url}/admin/")
+    assert admin_resp is not None and admin_resp.status == 403
+
+    therapist_resp = page.goto(f"{base_url}/therapist/")
+    assert therapist_resp is not None and therapist_resp.status == 403
+
+
+def test_patient_login_and_booking_calendar_access(page: Page, base_url: str) -> None:
+    """
+    Test panelu pacjenta (WB.01 / WB.02):
+    Po zalogowaniu pacjent widzi swoje saldo i może przejść do kalendarza rezerwacji.
+    """
+    _login(page, base_url, "pacjent1@example.com", "Pacjent123!")
+
+    assert "/patient" in page.url
+    expect(page.locator("body")).to_contain_text("PLN")
+
+    page.goto(f"{base_url}/patient/book")
+    assert "/patient/book" in page.url
+
+
+def test_therapist_login_tabs_and_schedule_view(page: Page, base_url: str) -> None:
+    """
+    Test panelu terapeuty:
+    Weryfikuje logowanie na konto terapeuty, saldo portfela oraz przełączanie zakładek panelu.
+    """
+    _login(page, base_url, "michal.wojcik@KlinikaMed.pl", "Terapeuta123!")
+
+    assert "/therapist" in page.url
+    expect(page.locator("body")).to_contain_text("PLN")
+
+    page.goto(f"{base_url}/therapist/?tab=completed")
+    assert "tab=completed" in page.url
+
+    page.goto(f"{base_url}/therapist/?tab=schedule")
+    assert "tab=schedule" in page.url
+
+
+def test_admin_login_sql_view_and_schedule_validation(page: Page, base_url: str) -> None:
+    """
+    Test panelu administratora, widoku analitycznego SQL (Listing 7) i walidacji grafiku:
+    Sprawdza tabelę z widoku `v_therapist_revenue_summary` oraz blokadę zapisu pustego grafiku.
+    """
+    _login(page, base_url, "admin", "1234")
+
+    assert "/admin" in page.url
+    expect(page.get_by_text("Raport obłożenia i przychodów terapeutów")).to_be_visible()
+
+    # Walidacja formularza zarządzania grafikiem (próba zapisu bez zaznaczonych dni)
+    page.goto(f"{base_url}/admin/staff/1/schedule/manage")
+    save_btn = page.locator("button[type='submit'][value='save'], button[type='submit']").first
+    save_btn.click()
+    assert "/schedule/manage" in page.url
+
+
+def test_admin_health_endpoint_and_staff_list(page: Page, base_url: str) -> None:
+    """
+    Test diagnostyki bazy danych oraz zarządzania personelem:
+    Sprawdza endpoint JSON `/admin/health` oraz listę aktywnych terapeutów w `/admin/staff`.
+    """
+    _login(page, base_url, "admin", "1234")
+
+    health_resp = page.request.get(f"{base_url}/admin/health")
+    assert health_resp.status == 200
+    payload = health_resp.json()
+    assert payload["status"] == "ok"
+    assert payload["connected"] is True
+    assert payload["all_tables_ready"] is True
+
+    page.goto(f"{base_url}/admin/staff")
+    expect(page.locator("body")).to_contain_text("Michał Wójcik")
+    expect(page.locator("body")).to_contain_text("Katarzyna Kamińska")
