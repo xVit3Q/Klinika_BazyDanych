@@ -213,6 +213,7 @@ class TherapistSpecialization(db.Model):
             "specialization_id",
             name="uq_therapist_specialization",
         ),
+        db.CheckConstraint("price >= 0", name="chk_ts_price"),
     )
 
     therapist = db.relationship("Therapist", back_populates="therapist_specializations")
@@ -239,6 +240,10 @@ class Schedule(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
+
+    __table_args__ = (
+        db.CheckConstraint("end_at > start_at", name="chk_schedule_dates"),
+    )
 
     therapist = db.relationship("Therapist", back_populates="schedules")
     reservations = db.relationship("Reservation", back_populates="schedule", lazy="select")
@@ -268,6 +273,14 @@ class Reservation(db.Model):
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
 
+    __table_args__ = (
+        db.CheckConstraint("end_at > start_at", name="chk_reservation_dates"),
+        db.CheckConstraint("price_at_booking > 0", name="chk_reservation_price"),
+        db.CheckConstraint(
+            "status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED', 'COMPLETED')",
+            name="chk_reservation_status",
+        ),
+    )
     patient = db.relationship("Patient", back_populates="reservations")
     schedule = db.relationship("Schedule", back_populates="reservations")
     therapist_specialization = db.relationship(

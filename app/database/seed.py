@@ -444,7 +444,6 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
                 user_id=user.user_id,
                 license_number=license_no,
                 phone_number=phone,
-                contact_email=contact_mail,
                 balance=init_bal,
                 is_active=True,
                 created_at=now,
