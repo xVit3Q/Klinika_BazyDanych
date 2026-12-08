@@ -148,7 +148,6 @@ def test_admin_login_sql_view_and_schedule_validation(page: Page, base_url: str)
     assert "/admin" in page.url
     expect(page.get_by_text("Raport obłożenia i przychodów terapeutów")).to_be_visible()
 
-    # Walidacja formularza zarządzania grafikiem (próba zapisu bez zaznaczonych dni)
     page.goto(f"{base_url}/admin/staff/1/schedule/manage")
     save_btn = page.locator("button[type='submit'][value='save'], button[type='submit']").first
     save_btn.click()
@@ -172,3 +171,128 @@ def test_admin_health_endpoint_and_staff_list(page: Page, base_url: str) -> None
     page.goto(f"{base_url}/admin/staff")
     expect(page.locator("body")).to_contain_text("Michał Wójcik")
     expect(page.locator("body")).to_contain_text("Katarzyna Kamińska")
+
+
+def test_guest_cannot_book_visit_without_login(page: Page, base_url: str) -> None:
+    """
+    Test próby rezerwacji bez logowania:
+    Niezalogowany gość może przejrzeć specjalizacje i godziny w kalendarzu,
+    ale przy próbie zapisu otrzymuje blokadę i zostaje przekierowany do logowania.
+    """
+    page.goto(f"{base_url}/patient/book")
+    page.locator(".spec-select-card").first.click()
+    page.locator("a:has-text('Wybierz termin')").first.click()
+
+    expect(page.locator("#dayBookingModalOverlay")).to_be_visible()
+    page.locator(".slot-select-btn").first.click()
+
+    expect(page.locator("#modalConfirmStep")).to_be_visible()
+    expect(page.locator("#modalConfirmStep")).to_contain_text("Nie jesteś zalogowany!")
+
+    page.locator("#modalConfirmStep a:has-text('Zaloguj się')").click()
+    assert "/auth/login" in page.url
+
+    # Weryfikacja ochrony bezpośredniego żądania POST utworzenia rezerwacji
+    direct_post = page.request.post(
+        f"{base_url}/patient/book/confirm",
+        form={
+            "therapist_id": "1",
+            "specialization_id": "1",
+            "work_date": "2026-12-15",
+            "start_time": "08:00",
+        },
+    )
+    assert "/auth/login" in direct_post.url or direct_post.status in (302, 401, 403)
+
+
+def test_patient_books_visit_with_on_site_payment(page: Page, base_url: str) -> None:
+    """
+    Test pełnego procesu rezerwacji wizyty z płatnością na miejscu (ON_SITE):
+    Pacjent wybiera specjalizację, terapeutę, dzień i godzinę w kalendarzu,
+    blokuje termin na 15 minut, wybiera płatność na miejscu i potwierdza wizytę.
+    """
+    _login(page, base_url, "pacjent5@example.com", "Pacjent123!")
+    assert "/patient" in page.url
+
+    page.goto(f"{base_url}/patient/book")
+    page.locator(".spec-select-card").first.click()
+    page.locator("a:has-text('Wybierz termin')").first.click()
+
+    expect(page.locator("#dayBookingModalOverlay")).to_be_visible()
+    page.locator(".slot-select-btn").first.click()
+
+    expect(page.locator("#modalConfirmStep")).to_be_visible()
+    page.locator("#modalConfirmStep button[type='submit']").click()
+
+    assert "/patient/payment/" in page.url
+    page.locator(".payment-method-card[data-method='ON_SITE']").click()
+    expect(page.locator("#onSiteSection")).to_be_visible()
+
+    page.locator("#submitOnSiteBtn").click()
+    expect(page.locator("#successPaymentModal")).to_be_visible(timeout=10000)
+    expect(page.locator("#successHeadline")).to_contain_text("Pomyślnie zarezerwowano wizytę")
+    expect(page.locator("#resCharged")).to_have_text("0.00")
+
+    page.locator("#successPaymentModal a:has-text('Przejdź do moich wizyt')").click()
+    assert "/patient" in page.url
+    expect(page.locator("body")).to_contain_text("Płatność na miejscu")
+
+
+def test_payment_rejects_invalid_blik_code_and_keeps_hold(page: Page, base_url: str) -> None:
+    """
+    Test walidacji płatności BLIK (Transakcja 2):
+    Wpisanie nieprawidłowego 4-cyfrowego kodu BLIK odrzuca płatność,
+    ale pozostawia aktywną 15-minutową rezerwację tymczasową.
+    """
+    _login(page, base_url, "pacjent6@example.com", "Pacjent123!")
+
+    page.goto(f"{base_url}/patient/book")
+    page.locator(".spec-select-card").nth(1).click()
+    page.locator("a:has-text('Wybierz termin')").first.click()
+
+    expect(page.locator("#dayBookingModalOverlay")).to_be_visible()
+    page.locator(".slot-select-btn").first.click()
+    page.locator("#modalConfirmStep button[type='submit']").click()
+    assert "/patient/payment/" in page.url
+
+    page.locator(".payment-method-card[data-method='BLIK']").click()
+    expect(page.locator("#generatedCodeModal")).to_be_visible(timeout=5000)
+
+    real_code = page.locator("#generatedCodeDisplay").inner_text().strip()
+    wrong_code = "0000" if real_code != "0000" else "9999"
+
+    page.locator("#confirmReadCodeBtn").click()
+    expect(page.locator("#generatedCodeModal")).to_be_hidden()
+
+    digit_boxes = page.locator(".code-digit-box")
+    for idx, ch in enumerate(wrong_code):
+        digit_boxes.nth(idx).fill(ch)
+
+    page.locator("#submitCodePaymentBtn").click()
+    expect(page.locator("#failedPaymentModal")).to_be_visible(timeout=10000)
+    expect(page.locator("#retryPaymentBtn")).to_be_visible()
+
+    page.locator("#failedPaymentModal a:has-text('Zamknij')").click()
+    assert "/patient" in page.url
+
+
+def test_patient_profile_phone_validation_and_update(page: Page, base_url: str) -> None:
+    """
+    Test walidacji i edycji profilu pacjenta:
+    Sprawdza odrzucenie niepoprawnego formatu numeru telefonu oraz poprawny zapis danych.
+    """
+    _login(page, base_url, "pacjent7@example.com", "Pacjent123!")
+
+    page.goto(f"{base_url}/patient/profile?edit=1")
+    phone_input = page.locator("input[name='phone_number']")
+    phone_input.fill("niepoprawny-telefon")
+    page.locator("button:has-text('Zapisz zmiany')").click()
+
+    expect(page.locator("body")).to_contain_text("Nieprawidłowy format numeru telefonu")
+
+    phone_input = page.locator("input[name='phone_number']")
+    phone_input.fill("+48 501 777 888")
+    page.locator("button:has-text('Zapisz zmiany')").click()
+
+    expect(page.locator("body")).to_contain_text("Zapisano zmiany w danych profilu pacjenta.")
+    expect(page.locator("body")).to_contain_text("+48 501 777 888")

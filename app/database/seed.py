@@ -7,10 +7,6 @@ Uruchamianie z katalogu głównego projektu (Klinika_BazyDanych):
     python -m app.database.seed clear               # usuwa wszystkie rekordy (pyta o potwierdzenie)
     python -m app.database.seed clear --yes         # usuwa wszystkie rekordy bez pytania o potwierdzenie
     python -m app.database.seed --clear --init --yes # pełny reset: czyści bazę i wgrywa dane od nowa
-
-Obsługiwane są także flagi z podwójnym myślnikiem:
-    python -m app.database.seed --init
-    python -m app.database.seed --clear --yes
 """
 
 from __future__ import annotations
@@ -37,6 +33,7 @@ from app import create_app
 from app.database import db
 from app.database.models import (
     DayOff,
+    Notification,
     Patient,
     Payment,
     Reservation,
@@ -51,12 +48,9 @@ from app.database.models import (
 # ==============================================================================
 # KONFIGURACJA DANYCH PRZYKŁADOWYCH NA WYSOKOŚCI PLIKU SEED
 # ==============================================================================
-# Domyślne godziny pracy wszystkich przykładowych terapeutów (Pon–Pt w miesiącu utworzenia)
 DEMO_SHIFT_START_HOUR = 8
 DEMO_SHIFT_END_HOUR = 16
-
-# Domyślny czas trwania przykładowej wizyty (w minutach), jeśli brak w clinic_settings.py
-DEFAULT_VISIT_DURATION_MINUTES = 50
+DEFAULT_VISIT_DURATION_MINUTES = 30
 
 _POLISH_CHAR_MAP = str.maketrans(
     "ąćęłńóśźżĄĆĘŁŃÓŚŹŻ",
@@ -181,8 +175,6 @@ def ensure_database_schema() -> None:
             therapist_cols = {col["name"].lower() for col in inspector.get_columns("therapists")}
             if "phone_number" not in therapist_cols:
                 conn.execute(text("ALTER TABLE `therapists` ADD COLUMN `phone_number` VARCHAR(20) NULL"))
-            if "contact_email" not in therapist_cols:
-                conn.execute(text("ALTER TABLE `therapists` ADD COLUMN `contact_email` VARCHAR(255) NULL"))
 
         if "patients" in existing_tables:
             patient_cols = {col["name"].lower() for col in inspector.get_columns("patients")}
@@ -260,9 +252,9 @@ def _get_clinic_specializations_catalog() -> dict[str, dict]:
         pass
 
     return {
-        "Fizjoterapia": {"price": Decimal("150.00"), "duration_minutes": 45, "description": "Rehabilitacja ruchowa i terapia manualna."},
-        "Psychoterapia": {"price": Decimal("180.00"), "duration_minutes": 50, "description": "Indywidualne sesje psychoterapeutyczne."},
-        "Dietetyka kliniczna": {"price": Decimal("140.00"), "duration_minutes": 40, "description": "Konsultacje żywieniowe i planowanie diety."},
+        "Fizjoterapia": {"price": Decimal("150.00"), "duration_minutes": 30, "description": "Rehabilitacja ruchowa i terapia manualna."},
+        "Psychoterapia": {"price": Decimal("180.00"), "duration_minutes": 30, "description": "Indywidualne sesje psychoterapeutyczne."},
+        "Dietetyka kliniczna": {"price": Decimal("140.00"), "duration_minutes": 30, "description": "Konsultacje żywieniowe i planowanie diety."},
         "Kardiologia": {"price": Decimal("220.00"), "duration_minutes": 30, "description": "Konsultacje kardiologiczne i diagnostyka serca."},
     }
 
@@ -272,11 +264,11 @@ def _get_spec_price_and_duration(spec_name: str, catalog: dict[str, dict]) -> tu
         from app.clinic_settings import get_specialization_config
 
         cfg = get_specialization_config(spec_name)
-        return Decimal(str(cfg.get("price", "160.00"))), int(cfg.get("duration_minutes", DEFAULT_VISIT_DURATION_MINUTES))
+        return Decimal(str(cfg.get("price", "150.00"))), int(cfg.get("duration_minutes", DEFAULT_VISIT_DURATION_MINUTES))
     except Exception:
         cfg = catalog.get(spec_name, {})
         return (
-            Decimal(str(cfg.get("price", "160.00"))),
+            Decimal(str(cfg.get("price", "150.00"))),
             int(cfg.get("duration_minutes", DEFAULT_VISIT_DURATION_MINUTES)),
         )
 
@@ -360,15 +352,26 @@ def _get_or_create_user(email: str, raw_password: str, first_name: str, last_nam
     return user
 
 
+def _iter_workdays_for_months(months_list: list[tuple[int, int]], holiday_dates: set[date]) -> list[date]:
+    workdays: list[date] = []
+    for year, month in months_list:
+        _, days_in_month = calendar.monthrange(year, month)
+        for day_num in range(1, days_in_month + 1):
+            d = date(year, month, day_num)
+            if d.weekday() < 5 and d not in holiday_dates:
+                workdays.append(d)
+    return workdays
+
+
 def seed_sample_data(specializations: list[Specialization]) -> None:
     """
-    Dodaje przykładowe rekordy do wszystkich tabel:
-    - 4 pacjentów z początkowym saldem w wallet_transactions,
-    - 3 terapeutów z logowaniem (imie).(nazwisko)@KlinikaMed.pl i danymi kontaktowymi,
-    - przypisania wyłącznie istniejących specjalizacji z tabeli specializations,
-    - grafik pracy dla WSZYSTKICH przykładowych terapeutów:
-      cały miesiąc utworzenia, Pon–Pt, godz. DEMO_SHIFT_START_HOUR–DEMO_SHIFT_END_HOUR (08:00–16:00),
-    - przykładowe rezerwacje i płatności zgodne ze specjalizacjami danego terapeuty.
+    Dodaje rozbudowany zestaw danych testowych:
+    - 16 pacjentów (pacjent1..pacjent16@example.com) z początkowym saldem w wallet_transactions,
+    - 10 terapeutów z logowaniem (imie).(nazwisko)@KlinikaMed.pl i numerami PWZ,
+    - przypisania istniejących specjalizacji z tabeli specializations (po 2 na terapeutę),
+    - grafik pracy Pon–Pt 08:00–16:00 na bieżący i kolejny miesiąc dla wszystkich 10 terapeutów,
+    - 60 przykładowych wizyt (po 3–4 na pacjenta i po 6 na terapeutę) w różnych statusach,
+    - powiadomienia systemowe w tabeli notifications.
     """
     if not specializations:
         print("[UWAGA] Brak specjalizacji w bazie — pominięto dodawanie danych testowych.")
@@ -378,13 +381,25 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
     catalog = _get_clinic_specializations_catalog()
 
     # ------------------------------------------------------------------
-    # A. Pacjenci
+    # A. Pacjenci (16 kont)
     # ------------------------------------------------------------------
     patient_specs = [
-        ("pacjent1@example.com", "Pacjent123!", "Anna", "Kowalska", Decimal("1200.00"), "+48 501 100 101", date(1998, 4, 12)),
-        ("pacjent2@example.com", "Pacjent123!", "Jan", "Nowak", Decimal("850.00"), "+48 501 100 102", date(1995, 8, 23)),
-        ("pacjent3@example.com", "Pacjent123!", "Maria", "Wiśniewska", Decimal("1500.00"), "+48 501 100 103", date(2001, 1, 5)),
-        ("pacjent4@example.com", "Pacjent123!", "Piotr", "Zieliński", Decimal("600.00"), "+48 501 100 104", date(1990, 11, 17)),
+        ("pacjent1@example.com", "Pacjent123!", "Anna", "Kowalska", Decimal("1600.00"), "+48 501 100 101", date(1998, 4, 12)),
+        ("pacjent2@example.com", "Pacjent123!", "Jan", "Nowak", Decimal("1450.00"), "+48 501 100 102", date(1995, 8, 23)),
+        ("pacjent3@example.com", "Pacjent123!", "Maria", "Wiśniewska", Decimal("1800.00"), "+48 501 100 103", date(2001, 1, 5)),
+        ("pacjent4@example.com", "Pacjent123!", "Piotr", "Zieliński", Decimal("1350.00"), "+48 501 100 104", date(1990, 11, 17)),
+        ("pacjent5@example.com", "Pacjent123!", "Karolina", "Dąbrowska", Decimal("1550.00"), "+48 501 100 105", date(1993, 6, 14)),
+        ("pacjent6@example.com", "Pacjent123!", "Marek", "Szymański", Decimal("1700.00"), "+48 501 100 106", date(1987, 2, 28)),
+        ("pacjent7@example.com", "Pacjent123!", "Natalia", "Woźniak", Decimal("1400.00"), "+48 501 100 107", date(2000, 9, 9)),
+        ("pacjent8@example.com", "Pacjent123!", "Paweł", "Kozłowski", Decimal("1650.00"), "+48 501 100 108", date(1984, 12, 3)),
+        ("pacjent9@example.com", "Pacjent123!", "Zofia", "Jankowska", Decimal("1500.00"), "+48 501 100 109", date(1996, 3, 19)),
+        ("pacjent10@example.com", "Pacjent123!", "Michał", "Wojciechowski", Decimal("1900.00"), "+48 501 100 110", date(1989, 7, 25)),
+        ("pacjent11@example.com", "Pacjent123!", "Aleksandra", "Kwiatkowska", Decimal("1300.00"), "+48 501 100 111", date(2002, 5, 11)),
+        ("pacjent12@example.com", "Pacjent123!", "Dawid", "Kaczmarek", Decimal("1750.00"), "+48 501 100 112", date(1992, 10, 30)),
+        ("pacjent13@example.com", "Pacjent123!", "Julia", "Mazurkiewicz", Decimal("1480.00"), "+48 501 100 113", date(1999, 2, 14)),
+        ("pacjent14@example.com", "Pacjent123!", "Szymon", "Piotrowski", Decimal("2100.00"), "+48 501 100 114", date(1985, 6, 8)),
+        ("pacjent15@example.com", "Pacjent123!", "Wiktoria", "Grabowska", Decimal("1620.00"), "+48 501 100 115", date(1997, 12, 21)),
+        ("pacjent16@example.com", "Pacjent123!", "Kamil", "Zając", Decimal("1850.00"), "+48 501 100 116", date(1991, 4, 2)),
     ]
 
     patients: list[Patient] = []
@@ -417,22 +432,29 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
                     balance_before=Decimal("0.00"),
                     balance_after=init_balance,
                     description="Początkowe środki powitalne na koncie pacjenta",
-                    created_at=now - timedelta(days=5),
+                    created_at=now - timedelta(days=10),
                 )
             )
         patients.append(patient)
 
     # ------------------------------------------------------------------
-    # B. Terapeuci
+    # B. Terapeuci (10 kont)
     # ------------------------------------------------------------------
     therapist_specs = [
-        ("Michał", "Wójcik", "Terapeuta123!", "PWZ-2026-1001", "+48 600 200 101", "m.wojcik.gabinet@gmail.com", Decimal("2500.00")),
-        ("Katarzyna", "Kamińska", "Terapeuta123!", "PWZ-2026-1002", "+48 600 200 102", "k.kaminska.konsultacje@gmail.com", Decimal("3100.00")),
-        ("Tomasz", "Lewandowski", "Terapeuta123!", "PWZ-2026-1003", "+48 600 200 103", "t.lewandowski.klinika@gmail.com", Decimal("1800.00")),
+        ("Michał", "Wójcik", "Terapeuta123!", "PWZ-2026-1001", "+48 600 200 101", Decimal("2500.00")),
+        ("Katarzyna", "Kamińska", "Terapeuta123!", "PWZ-2026-1002", "+48 600 200 102", Decimal("3100.00")),
+        ("Tomasz", "Lewandowski", "Terapeuta123!", "PWZ-2026-1003", "+48 600 200 103", Decimal("1800.00")),
+        ("Magdalena", "Zielińska", "Terapeuta123!", "PWZ-2026-1004", "+48 600 200 104", Decimal("2200.00")),
+        ("Łukasz", "Mazur", "Terapeuta123!", "PWZ-2026-1005", "+48 600 200 105", Decimal("2750.00")),
+        ("Agnieszka", "Krawczyk", "Terapeuta123!", "PWZ-2026-1006", "+48 600 200 106", Decimal("1950.00")),
+        ("Jakub", "Piotrowski", "Terapeuta123!", "PWZ-2026-1007", "+48 600 200 107", Decimal("2400.00")),
+        ("Natalia", "Grabowska", "Terapeuta123!", "PWZ-2026-1008", "+48 600 200 108", Decimal("2900.00")),
+        ("Krzysztof", "Pawłowski", "Terapeuta123!", "PWZ-2026-1009", "+48 600 200 109", Decimal("2150.00")),
+        ("Joanna", "Michalska", "Terapeuta123!", "PWZ-2026-1010", "+48 600 200 110", Decimal("2600.00")),
     ]
 
     therapists: list[Therapist] = []
-    for first_name, last_name, password, license_no, phone, contact_mail, init_bal in therapist_specs:
+    for first_name, last_name, password, license_no, phone, init_bal in therapist_specs:
         login_email = _build_therapist_login(first_name, last_name)
         user = _get_or_create_user(login_email, password, first_name, last_name)
         therapist = db.session.scalars(
@@ -462,7 +484,7 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
                     balance_before=Decimal("0.00"),
                     balance_after=init_bal,
                     description="Początkowe środki na koncie terapeuty",
-                    created_at=now - timedelta(days=5),
+                    created_at=now - timedelta(days=10),
                 )
             )
         therapists.append(therapist)
@@ -504,8 +526,8 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
             links_by_therapist_id[therapist.therapist_id].append(link)
 
     # ------------------------------------------------------------------
-    # D. Grafik pracy wszystkich przykładowych terapeutów:
-    #    Miesiąc utworzenia (now.year, now.month), Pon–Pt, 08:00–16:00
+    # D. Grafik pracy wszystkich 10 terapeutów:
+    #    Bieżący oraz kolejny miesiąc, Pon–Pt, 08:00–16:00 (bez świąt)
     # ------------------------------------------------------------------
     holiday_dates = set(
         db.session.scalars(
@@ -516,13 +538,10 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
         ).all()
     )
 
-    _, days_in_creation_month = calendar.monthrange(now.year, now.month)
-    creation_month_workdays: list[date] = [
-        date(now.year, now.month, day_num)
-        for day_num in range(1, days_in_creation_month + 1)
-        if date(now.year, now.month, day_num).weekday() < 5
-        and date(now.year, now.month, day_num) not in holiday_dates
-    ]
+    next_year = now.year + 1 if now.month == 12 else now.year
+    next_month = 1 if now.month == 12 else now.month + 1
+    target_months = [(now.year, now.month), (next_year, next_month)]
+    workdays = _iter_workdays_for_months(target_months, holiday_dates)
 
     schedules_by_therapist_id: dict[int, list[Schedule]] = {}
     for therapist in therapists:
@@ -541,7 +560,7 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
             continue
 
         created_blocks: list[Schedule] = []
-        for work_date in creation_month_workdays:
+        for work_date in workdays:
             shift_start = datetime.combine(work_date, time(DEMO_SHIFT_START_HOUR, 0))
             shift_end = datetime.combine(work_date, time(DEMO_SHIFT_END_HOUR, 0))
             schedule = Schedule(
@@ -559,12 +578,13 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
 
     print(
         f"[OK] Ustawiono grafik Pon–Pt {DEMO_SHIFT_START_HOUR:02d}:00–{DEMO_SHIFT_END_HOUR:02d}:00 "
-        f"w miesiącu {now.month:02d}.{now.year} dla wszystkich {len(therapists)} terapeutów "
-        f"({len(creation_month_workdays)} dni roboczych na terapeutę)."
+        f"na miesiące {now.month:02d}.{now.year} oraz {next_month:02d}.{next_year} "
+        f"dla wszystkich {len(therapists)} terapeutów ({len(workdays)} dni roboczych na terapeutę)."
     )
 
     # ------------------------------------------------------------------
-    # E. Przykładowe rezerwacje i płatności (zgodne ze specjalizacją terapeuty)
+    # E. Rozszerzony zestaw 60 przykładowych rezerwacji i płatności
+    #    (16 pacjentów * 3–4 wizyty = 60 wizyt; 10 terapeutów * 6 wizyt = 60 wizyt)
     # ------------------------------------------------------------------
     existing_reservations_count = int(
         db.session.scalar(db.select(func.count(Reservation.reservation_id))) or 0
@@ -573,19 +593,30 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
         print("[INFO] Rezerwacje już istnieją w bazie — pominięto dodawanie duplikatów.")
         return
 
-    # (pacjent_idx, terapeuta_idx, nr_specjalizacji_terapeuty, przeszla?, godzina_wizyty, status_wizyty, metoda, status_platnosci)
-    demo_bookings: list[tuple[int, int, int, bool, int, str, str, str]] = [
-        (0, 0, 0, True, 9, "CONFIRMED", "CARD", "PAID"),
-        (1, 1, 0, True, 10, "CONFIRMED", "ON_SITE", "PAID_ON_SITE"),
-        (2, 2, 0, False, 10, "CONFIRMED", "BLIK", "PAID"),
-        (3, 0, 1, False, 11, "CONFIRMED", "ON_SITE", "PAY_ON_SITE"),
-        (0, 1, 1, False, 12, "PENDING", "BLIK", "PENDING"),
-        (1, 2, 1, False, 14, "CANCELLED", "CARD", "REFUNDED"),
+    # 10 wzorców statusów i metod płatności powtarzanych 6 razy -> 60 zróżnicowanych wizyt
+    booking_scenarios: list[tuple[bool, int, str, str, str]] = [
+        (True, 9, "CONFIRMED", "CARD", "PAID"),
+        (True, 10, "CONFIRMED", "ON_SITE", "PAID_ON_SITE"),
+        (False, 9, "CONFIRMED", "BLIK", "PAID"),
+        (False, 10, "CONFIRMED", "CARD", "PAID"),
+        (False, 11, "CONFIRMED", "ON_SITE", "PAY_ON_SITE"),
+        (False, 12, "CONFIRMED", "BLIK", "PAID"),
+        (False, 13, "CONFIRMED", "ON_SITE", "PAY_ON_SITE"),
+        (False, 14, "PENDING", "BLIK", "PENDING"),
+        (False, 15, "CANCELLED", "CARD", "REFUNDED"),
+        (True, 11, "CONFIRMED", "BLIK", "PAID"),
     ]
 
-    used_schedule_ids: set[int] = set()
+    used_therapist_slots: set[tuple[int, date, int]] = set()
+    used_patient_slots: set[tuple[int, date, int]] = set()
+    created_reservations_count = 0
 
-    for p_idx, t_idx, link_pos, prefer_past, start_hour, res_status, pay_method, pay_status in demo_bookings:
+    for idx in range(60):
+        p_idx = idx % len(patients)
+        t_idx = idx % len(therapists)
+        link_pos = (idx // len(therapists)) % 2
+        prefer_past, start_hour, res_status, pay_method, pay_status = booking_scenarios[idx % len(booking_scenarios)]
+
         patient = patients[p_idx]
         therapist = therapists[t_idx]
         therapist_links = links_by_therapist_id.get(therapist.therapist_id, [])
@@ -601,34 +632,43 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
         if prefer_past:
             candidates = [
                 s for s in therapist_blocks
-                if s.end_at < now and s.schedule_id not in used_schedule_ids
+                if s.end_at < now
+                and (therapist.therapist_id, s.start_at.date(), start_hour) not in used_therapist_slots
+                and (patient.patient_id, s.start_at.date(), start_hour) not in used_patient_slots
             ]
         else:
-            candidates = [
+            # Zaczynamy od bloków oddalonych o min. 48h, aby najbliższe dni w kalendarzu
+            # zachowały pełną dostępność slotów dla testów i rezerwacji na żywo
+            future_blocks = [
                 s for s in therapist_blocks
-                if s.start_at > now + timedelta(hours=26) and s.schedule_id not in used_schedule_ids
+                if s.start_at > now + timedelta(hours=48)
+                and (therapist.therapist_id, s.start_at.date(), start_hour) not in used_therapist_slots
+                and (patient.patient_id, s.start_at.date(), start_hour) not in used_patient_slots
             ]
+            offset = (idx % max(1, min(10, len(future_blocks)))) if future_blocks else 0
+            candidates = future_blocks[offset:] + future_blocks[:offset]
 
-        # Awaryjnie (np. 1. dnia miesiąca, gdy nie ma jeszcze dni przeszłych) bierzemy dowolny wolny dzień z miesiąca
         if not candidates:
             candidates = [
                 s for s in therapist_blocks
-                if s.schedule_id not in used_schedule_ids
+                if (therapist.therapist_id, s.start_at.date(), start_hour) not in used_therapist_slots
+                and (patient.patient_id, s.start_at.date(), start_hour) not in used_patient_slots
             ]
         if not candidates:
             continue
 
         chosen_schedule = candidates[0]
-        used_schedule_ids.add(chosen_schedule.schedule_id)
+        slot_date = chosen_schedule.start_at.date()
+        used_therapist_slots.add((therapist.therapist_id, slot_date, start_hour))
+        used_patient_slots.add((patient.patient_id, slot_date, start_hour))
 
-        # Godzina wizyty wewnątrz bloku 08:00–16:00
         effective_status = res_status
         effective_pay_status = pay_status
         if prefer_past and chosen_schedule.end_at >= now:
             effective_status = "CONFIRMED"
-            effective_pay_status = "PAID"
+            effective_pay_status = "PAY_ON_SITE" if pay_method == "ON_SITE" else "PAID"
 
-        visit_start = datetime.combine(chosen_schedule.start_at.date(), time(start_hour, 0))
+        visit_start = datetime.combine(slot_date, time(start_hour, 0))
         visit_end = visit_start + timedelta(minutes=duration_min)
         is_cancelled = effective_status == "CANCELLED"
 
@@ -668,6 +708,7 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
         )
         db.session.add(payment)
         db.session.flush()
+        created_reservations_count += 1
 
         # Księgowanie operacji w wirtualnych portfelach
         if effective_pay_status == "PAID":
@@ -781,7 +822,40 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
                 )
             )
 
-    print("[OK] Dodano przykładowych pacjentów, terapeutów, grafiki oraz rezerwacje.")
+        # Powiadomienia systemowe dla nadchodzących i odwołanych wizyt
+        if not prefer_past and effective_status == "CONFIRMED":
+            db.session.add(
+                Notification(
+                    user_id=therapist.user_id,
+                    category="NEW_BOOKING",
+                    title=f"Nowa wizyta: {chosen_link.specialization.name}",
+                    message=(
+                        f"Pacjent {patient.user.full_name} umówił wizytę w dniu "
+                        f"{visit_start.strftime('%d.%m.%Y')} ({visit_start.strftime('%H:%M')}–{visit_end.strftime('%H:%M')})."
+                    ),
+                    is_read=False,
+                    created_at=now,
+                )
+            )
+        elif is_cancelled:
+            db.session.add(
+                Notification(
+                    user_id=patient.user_id,
+                    category="REFUND",
+                    title="Zwrot środków za odwołaną wizytę",
+                    message=(
+                        f"Zwrócono kwotę {visit_price:.2f} PLN na Twoje konto za odwołaną wizytę "
+                        f"({chosen_link.specialization.name})."
+                    ),
+                    is_read=False,
+                    created_at=now,
+                )
+            )
+
+    print(
+        f"[OK] Dodano {len(patients)} pacjentów, {len(therapists)} terapeutów "
+        f"oraz {created_reservations_count} przykładowych rezerwacji."
+    )
 
 
 # ==============================================================================
@@ -790,14 +864,10 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
 def run_init(only_admin: bool = False) -> None:
     """Tworzy strukturę bazy, administratora jako pierwszy rekord, słowniki oraz dane testowe."""
     try:
-        # 1. Najpierw tworzymy bazę i wszystkie tabele zarejestrowane w ORM.
         ensure_database_schema()
-
-        # 2. Administrator jako pierwszy rekord w tabeli users
         admin_user = ensure_admin_account()
-
-        # 3. Słownik oficjalnych specjalizacji i kalendarz świąt
         specializations = ensure_official_specializations()
+
         try:
             from app.web.services.holiday_service import sync_polish_holidays_to_db
 
@@ -806,13 +876,11 @@ def run_init(only_admin: bool = False) -> None:
         except ImportError:
             pass
 
-        # 3b. Widok analityczny oraz procedura składowana SQL
         from app.database.sql_objects import create_sql_views_and_procedures
 
         create_sql_views_and_procedures()
         print("[OK] Utworzono widok 'v_therapist_revenue_summary' oraz procedurę 'expire_unpaid_reservations'.")
 
-        # 4. Dane przykładowe (jeśli nie wybrano --only-admin)
         if not only_admin:
             seed_sample_data(specializations)
             db.session.commit()
@@ -820,8 +888,14 @@ def run_init(only_admin: bool = False) -> None:
         print("\n=== INICJALIZACJA ZAKOŃCZONA POMYŚLNIE ===")
         print(f"Administrator : {admin_user.email} (hasło z pliku .env: ADMIN_PASSWORD)")
         if not only_admin:
-            print("Pacjenci demo : pacjent1@example.com .. pacjent4@example.com (hasło: Pacjent123!)")
-            print("Terapeuci demo: michal.wojcik@KlinikaMed.pl, katarzyna.kaminska@KlinikaMed.pl, tomasz.lewandowski@KlinikaMed.pl (hasło: Terapeuta123!)")
+            print("Pacjenci demo : pacjent1@example.com .. pacjent16@example.com (hasło: Pacjent123!)")
+            print(
+                "Terapeuci demo: michal.wojcik@KlinikaMed.pl, katarzyna.kaminska@KlinikaMed.pl, "
+                "tomasz.lewandowski@KlinikaMed.pl, magdalena.zielinska@KlinikaMed.pl, "
+                "lukasz.mazur@KlinikaMed.pl, agnieszka.krawczyk@KlinikaMed.pl, "
+                "jakub.piotrowski@KlinikaMed.pl, natalia.grabowska@KlinikaMed.pl, "
+                "krzysztof.pawlowski@KlinikaMed.pl, joanna.michalska@KlinikaMed.pl (hasło: Terapeuta123!)"
+            )
 
         print_table_counts("STAN BAZY PO INIT")
     except Exception:
@@ -841,8 +915,6 @@ def run_clear() -> None:
     inspector = inspect(db.engine)
     existing_tables = {name.lower() for name in inspector.get_table_names()}
 
-    # sorted_tables zwraca tabele od nadrzędnych do podrzędnych.
-    # Odwrócenie kolejności pozwala najpierw usunąć rekordy zależne.
     tables_in_delete_order = list(reversed(db.metadata.sorted_tables))
     cleared_tables: list[str] = []
 
@@ -864,7 +936,6 @@ def run_clear() -> None:
         db.session.commit()
         db.session.remove()
 
-        # Reset liczników wykonujemy dopiero po zatwierdzeniu DELETE.
         if db.engine.dialect.name == "mysql":
             with db.engine.begin() as conn:
                 for table_name in cleared_tables:
