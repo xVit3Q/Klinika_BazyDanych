@@ -190,6 +190,8 @@
             <div class="home-therapists-viewport">
                 <div id="therapistsCarouselTrack" class="home-therapists-track">
                     {% for th in therapists %}
+                        {% set therapist_email = th.user.email if th.user and th.user.email else '' %}
+                        {% set therapist_phone = th.phone_number if th.phone_number else '' %}
                         <div class="home-therapist-card">
                             {% if th.avatar_version %}
                                 <img src="{{ url_for('static', filename='img/therapists/therapist_' ~ th.therapist_id ~ '.jpg', v=th.avatar_version) }}"
@@ -211,6 +213,47 @@
                                     {% for link in th.therapist_specializations if link.is_active and link.specialization and link.specialization.is_active %}
                                         <span class="spec-pill-tag">{{ link.specialization.name }}</span>
                                     {% endfor %}
+                                </div>
+
+                                <div class="home-therapist-contact">
+                                    {# LEWA STRONA: E-MAIL #}
+                                    <div class="contact-field-group">
+                                        <span class="contact-field-label">E-mail</span>
+                                        {% if therapist_email %}
+                                            <button type="button"
+                                                    class="copy-contact-btn"
+                                                    data-copy="{{ therapist_email }}"
+                                                    title="Kliknij, aby skopiować adres e-mail">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <rect x="2" y="4" width="20" height="16" rx="2"></rect>
+                                                    <path d="m22 7-8.97 5.7a1.94 1.94 0 0 1-2.06 0L2 7"></path>
+                                                </svg>
+                                                <span class="copy-contact-text">{{ therapist_email }}</span>
+                                                <span class="copy-feedback">Skopiowano!</span>
+                                            </button>
+                                        {% else %}
+                                            <span class="contact-empty-value">Nie podano</span>
+                                        {% endif %}
+                                    </div>
+
+                                    {# PRAWA STRONA: TELEFON #}
+                                    <div class="contact-field-group">
+                                        <span class="contact-field-label">Telefon</span>
+                                        {% if therapist_phone %}
+                                            <button type="button"
+                                                    class="copy-contact-btn"
+                                                    data-copy="{{ therapist_phone }}"
+                                                    title="Kliknij, aby skopiować numer telefonu">
+                                                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                                                    <path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"></path>
+                                                </svg>
+                                                <span class="copy-contact-text">{{ therapist_phone }}</span>
+                                                <span class="copy-feedback">Skopiowano!</span>
+                                            </button>
+                                        {% else %}
+                                            <span class="contact-empty-value">Nie podano</span>
+                                        {% endif %}
+                                    </div>
                                 </div>
                             </div>
                         </div>
@@ -262,6 +305,46 @@ document.addEventListener("DOMContentLoaded", function () {
             if (hero) hero.classList.add("home-hero-no-img");
         });
     }
+
+    function fallbackCopyText(text, onSuccess) {
+        const textarea = document.createElement("textarea");
+        textarea.value = text;
+        textarea.setAttribute("readonly", "");
+        textarea.style.position = "fixed";
+        textarea.style.opacity = "0";
+        document.body.appendChild(textarea);
+        textarea.select();
+        try {
+            if (document.execCommand("copy")) {
+                onSuccess();
+            }
+        } finally {
+            document.body.removeChild(textarea);
+        }
+    }
+
+    document.querySelectorAll(".copy-contact-btn").forEach(function (btn) {
+        btn.addEventListener("click", function () {
+            const valueToCopy = btn.dataset.copy;
+            if (!valueToCopy) return;
+
+            const showCopied = function () {
+                btn.classList.add("is-copied");
+                clearTimeout(btn._copyTimer);
+                btn._copyTimer = setTimeout(function () {
+                    btn.classList.remove("is-copied");
+                }, 1800);
+            };
+
+            if (navigator.clipboard && window.isSecureContext) {
+                navigator.clipboard.writeText(valueToCopy).then(showCopied).catch(function () {
+                    fallbackCopyText(valueToCopy, showCopied);
+                });
+            } else {
+                fallbackCopyText(valueToCopy, showCopied);
+            }
+        });
+    });
 
     const track = document.getElementById("therapistsCarouselTrack");
     const prevBtn = document.getElementById("therapistsPrevBtn");

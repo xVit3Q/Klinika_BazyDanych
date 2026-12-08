@@ -38,7 +38,7 @@
                 <p id="dbConnBadge" class="badge badge-success">POŁĄCZONO Z BAZĄ DANYCH</p>
                 <p><strong>Wersja serwera MySQL:</strong> {{ diagnostics.db_status.mysql_version }}</p>
                 {% if diagnostics.db_status.all_tables_ready %}
-                    <p class="text-success">Wszystkie tabele z diagramu ERD są aktywne i gotowe.</p>
+                    <p class="text-success">Wszystkie tabele aktywne i gotowe.</p>
                 {% else %}
                     <p class="text-warning">Połączono z bazą, ale brakuje części tabel. Uruchom: <code>flask init-db</code></p>
                 {% endif %}

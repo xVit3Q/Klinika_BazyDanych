@@ -1808,3 +1808,363 @@ h1, h2, h3 {
 .row-unread-notification td:first-child {
     border-left: 3px solid #0284c7;
 }
+/* ==========================================================================
+   DANE KONTAKTOWE SPECJALISTÓW (STRONA GŁÓWNA + PROFIL TERAPEUTY)
+   ========================================================================== */
+.home-therapist-contact {
+    margin-top: 0.9rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: minmax(0, 1.45fr) minmax(0, 1fr);
+    gap: 0.75rem 1.25rem;
+    width: 100%;
+}
+
+.contact-field-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+}
+
+.contact-field-label {
+    font-size: 0.78rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    margin-bottom: 0.2rem;
+}
+
+.copy-contact-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    max-width: 100%;
+    padding: 0.25rem 0.5rem;
+    margin-left: -0.5rem;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--primary);
+    cursor: pointer;
+    text-align: left;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.copy-contact-btn:hover {
+    background: rgba(23, 74, 120, 0.07);
+    border-color: rgba(23, 74, 120, 0.18);
+}
+
+.copy-contact-btn svg {
+    flex-shrink: 0;
+    color: var(--primary);
+}
+
+.copy-contact-text {
+    overflow-wrap: anywhere;
+    word-break: break-word;
+}
+
+.copy-contact-btn .copy-feedback,
+.profile-copy-btn .copy-feedback {
+    display: none;
+    flex-shrink: 0;
+    margin-left: 0.3rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: var(--success-bg);
+    color: var(--success-text);
+}
+
+.copy-contact-btn.is-copied .copy-feedback,
+.profile-copy-btn.is-copied .copy-feedback {
+    display: inline-block;
+}
+
+.contact-empty-value {
+    font-size: 1.02rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--muted);
+    padding: 0.25rem 0;
+}
+
+.profile-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.2rem 0.45rem;
+    margin-left: -0.45rem;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+    word-break: break-word;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.profile-copy-btn:hover {
+    background: rgba(23, 74, 120, 0.07);
+    border-color: rgba(23, 74, 120, 0.18);
+}
+
+/* ==========================================================================
+   PROFIL TERAPEUTY — PANEL I KADROWANIE ZDJĘCIA PROFILOWEGO
+   ========================================================================== */
+.therapist-avatar-panel {
+    display: flex;
+    align-items: center;
+    gap: 1.4rem;
+    flex-wrap: wrap;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 1.15rem 1.3rem;
+    margin-bottom: 1rem;
+}
+
+.therapist-avatar-preview-box {
+    width: 132px;
+    height: 132px;
+    flex-shrink: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 2px solid #cbd5e1;
+    background: #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.therapist-avatar-preview-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    display: block;
+}
+
+.therapist-avatar-placeholder {
+    width: 100%;
+    height: 100%;
+    background-color: var(--primary);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 2.15rem;
+    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+}
+
+.therapist-avatar-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    align-items: flex-start;
+}
+
+.therapist-avatar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.therapist-avatar-actions form {
+    margin: 0;
+    display: inline-flex;
+}
+
+.therapist-avatar-actions .btn-inline {
+    width: auto !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.62rem 1.25rem;
+    font-size: 0.95rem;
+    line-height: 1.2;
+}
+
+.avatar-modal-backdrop {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.58);
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+    z-index: 1200;
+}
+
+.avatar-modal-card {
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 14px;
+    width: 100%;
+    max-width: 460px;
+    padding: 1.4rem;
+    box-shadow: 0 18px 40px rgba(15, 23, 42, 0.22);
+}
+
+.avatar-modal-header {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    margin-bottom: 0.75rem;
+}
+
+.avatar-modal-header h3 {
+    margin: 0;
+    font-size: 1.18rem;
+    color: #0f172a;
+}
+
+.avatar-modal-close {
+    background: transparent;
+    border: none;
+    font-size: 1.5rem;
+    line-height: 1;
+    color: #64748b;
+    cursor: pointer;
+    padding: 0.15rem 0.4rem;
+}
+
+.avatar-requirements-box {
+    background: #eff6ff;
+    border: 1px solid #bfdbfe;
+    color: #1e3a8a;
+    border-radius: 8px;
+    padding: 0.65rem 0.85rem;
+    font-size: 0.88rem;
+    margin-bottom: 1rem;
+}
+
+.avatar-file-picker-row {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+    margin-bottom: 0.85rem;
+}
+
+.avatar-file-name {
+    font-size: 0.86rem;
+    color: #475569;
+    word-break: break-all;
+}
+
+.avatar-cropper-area {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    gap: 0.75rem;
+    margin-bottom: 1rem;
+}
+
+.avatar-crop-viewport {
+    position: relative;
+    width: 260px;
+    height: 260px;
+    border-radius: 16px;
+    overflow: hidden;
+    background: #0f172a;
+    border: 2px solid var(--primary);
+    cursor: grab;
+    touch-action: none;
+    user-select: none;
+}
+
+.avatar-crop-viewport:active {
+    cursor: grabbing;
+}
+
+.avatar-crop-viewport img {
+    position: absolute;
+    top: 0;
+    left: 0;
+    max-width: none;
+    max-height: none;
+    transform-origin: top left;
+    pointer-events: none;
+}
+
+.avatar-crop-grid-overlay {
+    position: absolute;
+    inset: 0;
+    border: 1px solid rgba(255, 255, 255, 0.45);
+    box-shadow: inset 0 0 0 1px rgba(15, 23, 42, 0.25);
+    pointer-events: none;
+}
+
+.avatar-zoom-control {
+    width: 260px;
+    display: flex;
+    align-items: center;
+    gap: 0.65rem;
+    font-size: 0.85rem;
+    color: #334155;
+}
+
+.avatar-zoom-control input[type="range"] {
+    flex: 1;
+}
+
+.avatar-crop-hint {
+    font-size: 0.82rem;
+    color: #64748b;
+    margin: 0;
+}
+
+.avatar-modal-error {
+    background: var(--danger-bg);
+    border: 1px solid #fecaca;
+    color: var(--danger-text);
+    border-radius: 8px;
+    padding: 0.55rem 0.8rem;
+    font-size: 0.86rem;
+    margin-bottom: 0.85rem;
+}
+
+.avatar-modal-footer {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    padding-top: 0.75rem;
+    border-top: 1px solid #e2e8f0;
+}
+
+.avatar-modal-footer .btn-inline {
+    width: auto !important;
+}
+
+@media (max-width: 1024px) {
+    .home-therapist-contact {
+        grid-template-columns: 1fr;
+    }
+}
+
+@media (max-width: 768px) {
+    .contact-field-group {
+        align-items: center;
+    }
+
+    .copy-contact-btn {
+        margin-left: 0;
+        justify-content: center;
+        text-align: center;
+    }
+}
