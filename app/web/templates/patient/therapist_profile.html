@@ -6,7 +6,7 @@
 <section class="card" style="max-width: 820px; margin: 0 auto;">
     <div class="section-header" style="margin-bottom: 1.25rem;">
         <div>
-            <h1>{{ user.full_name }}</h1>
+            <h1>Profil specjalisty</h1>
             <p class="subtitle" style="margin-bottom: 0;">
                 Informacje o specjaliście, prowadzonych konsultacjach oraz dane kontaktowe.
             </p>
@@ -16,6 +16,34 @@
             {{ back_label }}
         </a>
     </div>
+
+    {# --- ZDJĘCIE PROFILOWE ORAZ PODSTAWOWE DANE SPECJALISTY --- #}
+    <div class="therapist-avatar-panel">
+        <div class="therapist-avatar-preview-box">
+            {% set resolved_avatar_version = avatar_version if avatar_version is defined and avatar_version else therapist.avatar_version %}
+            {% if resolved_avatar_version %}
+                <img src="{{ url_for('static', filename='img/therapists/therapist_' ~ therapist.therapist_id ~ '.jpg', v=resolved_avatar_version) }}"
+                     alt="Zdjęcie profilowe — {{ user.full_name }}"
+                     class="therapist-avatar-preview-img">
+            {% else %}
+                <div class="therapist-avatar-placeholder">
+                    {{ user.first_name[:1] }}{{ user.last_name[:1] }}
+                </div>
+            {% endif %}
+        </div>
+
+        <div class="therapist-avatar-controls" style="gap: 0.35rem;">
+            <h2 style="margin: 0; font-size: 1.4rem; color: var(--primary, #174a78);">{{ user.full_name }}</h2>
+            {% if therapist.license_number %}
+                <span class="home-license-tag">Nr PWZ: {{ therapist.license_number }}</span>
+            {% endif %}
+            <p class="subtitle" style="margin: 0.25rem 0 0 0; font-size: 0.92rem;">
+                Certyfikowany specjalista KlinikaMed
+            </p>
+        </div>
+    </div>
+
+    <hr class="divider">
 
     <div class="profile-grid">
         <div class="profile-field-box">
@@ -42,8 +70,9 @@
         <div class="profile-field-box">
             <span class="profile-field-label">E-mail kontaktowy</span>
             <div class="profile-field-readonly">
-                {% if therapist.contact_email %}
-                    <a href="mailto:{{ therapist.contact_email }}">{{ therapist.contact_email }}</a>
+                {% set display_email = therapist.contact_email or user.email %}
+                {% if display_email %}
+                    <a href="mailto:{{ display_email }}">{{ display_email }}</a>
                 {% else %}
                     <span class="text-muted">Nie podano kontaktowego adresu e-mail</span>
                 {% endif %}

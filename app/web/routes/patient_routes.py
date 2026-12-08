@@ -1,8 +1,9 @@
 from datetime import date, datetime
 from decimal import Decimal
+import os
 import re
 
-from flask import Blueprint, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
@@ -832,6 +833,14 @@ def therapist_public_profile(therapist_id: int):
         )
         back_label = "← Wróć do listy terapeutów"
 
+    avatar_path = os.path.join(
+        current_app.static_folder,
+        "img",
+        "therapists",
+        f"therapist_{therapist.therapist_id}.jpg",
+    )
+    avatar_version = int(os.path.getmtime(avatar_path)) if os.path.isfile(avatar_path) else None
+
     return render_template(
         "patient/therapist_profile.html",
         patient=patient,
@@ -841,4 +850,5 @@ def therapist_public_profile(therapist_id: int):
         selected_specialization_id=specialization_id,
         back_url=back_url,
         back_label=back_label,
+        avatar_version=avatar_version,
     )

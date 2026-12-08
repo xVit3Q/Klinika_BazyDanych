@@ -19,7 +19,7 @@
             {% if current_user.is_authenticated %}
                 <h1>Panel pacjenta — Zapisy</h1>
                 <p class="subtitle" style="margin-bottom: 0;">
-                    Wybierz specjalizację, a następnie kliknij terapeutę, aby przejść do kalendarza terminów.
+                    Wybierz specjalizację, a następnie kliknij terapeutę, aby zobaczyć jego profil lub przejść do kalendarza terminów.
                 </p>
             {% else %}
                 <h1>Sprawdź dostępne terminy</h1>
@@ -96,10 +96,18 @@
                 {% for item in therapists_list %}
                     <tr>
                         <td>
-                            <a href="{{ url_for('patient.book_calendar', therapist_id=item.therapist_id, specialization_id=selected_specialization.specialization_id, year=item.nearest_day.iso.split('-')[0] if item.nearest_day else '', month=item.nearest_day.iso.split('-')[1]|int if item.nearest_day else '', day=item.nearest_day.iso if item.nearest_day else '') }}"
-                               class="therapist-link">
-                                {{ item.full_name }}
-                            </a>
+                            {% if current_user.is_authenticated %}
+                                <a href="{{ url_for('patient.therapist_public_profile', therapist_id=item.therapist_id, specialization_id=selected_specialization.specialization_id, from='select') }}"
+                                   class="therapist-link"
+                                   title="Zobacz profil specjalisty">
+                                    {{ item.full_name }}
+                                </a>
+                            {% else %}
+                                <a href="{{ url_for('patient.book_calendar', therapist_id=item.therapist_id, specialization_id=selected_specialization.specialization_id, year=item.nearest_day.iso.split('-')[0] if item.nearest_day else '', month=item.nearest_day.iso.split('-')[1]|int if item.nearest_day else '', day=item.nearest_day.iso if item.nearest_day else '') }}"
+                                   class="therapist-link">
+                                    {{ item.full_name }}
+                                </a>
+                            {% endif %}
                         </td>
                         <td>
                             {% if item.nearest_day %}
