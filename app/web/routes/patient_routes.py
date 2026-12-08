@@ -272,7 +272,9 @@ def book_calendar(therapist_id: int):
 
 @patient_bp.route("/book/login-redirect")
 def guest_login_redirect():
-    """Przekierowuje niezalogowanego użytkownika do logowania bez blokowania żadnego terminu."""
+    """Przekierowuje niezalogowanego użytkownika do logowania lub rejestracji bez blokowania żadnego terminu."""
+    target = request.args.get("target", "login").strip().lower()
+
     if current_user.is_authenticated:
         if current_user.is_patient or current_user.is_admin:
             return redirect(url_for("patient.book_select"))
@@ -280,14 +282,22 @@ def guest_login_redirect():
 
     therapist_id = request.args.get("therapist_id", type=int)
     specialization_id = request.args.get("specialization_id", type=int)
+    day_iso = request.args.get("day", "").strip()
 
     if therapist_id and specialization_id:
-        session["guest_booking_redirect"] = {
+        redirect_payload = {
             "therapist_id": therapist_id,
             "specialization_id": specialization_id,
         }
+        if day_iso:
+            redirect_payload["day"] = day_iso
+        session["guest_booking_redirect"] = redirect_payload
 
-    flash("Zaloguj się na konto pacjenta (lub utwórz konto), a następnie wybierz termin wizyty.", "info")
+    if target == "register":
+        flash("Utwórz darmowe konto pacjenta, a następnie zaloguj się, aby zarezerwować wybrany termin.", "info")
+        return redirect(url_for("auth.register"))
+
+    flash("Zaloguj się na konto pacjenta, aby zarezerwować wybrany termin wizyty.", "info")
     return redirect(url_for("auth.login"))
 
 

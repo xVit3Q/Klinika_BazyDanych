@@ -29,23 +29,28 @@ def _redirect_for_user(user: User):
     """
     Kieruje zalogowanego użytkownika do właściwego panelu na podstawie jego roli.
     Jeśli niezalogowany gość przeglądał wcześniej kalendarz konkretnego specjalisty,
-    po zalogowaniu na konto pacjenta przenosi go do tego kalendarza (bez blokowania terminu),
-    aby mógł wybrać termin już na swoim koncie.
+    po zalogowaniu na konto pacjenta przenosi go z powrotem do tego kalendarza (i wybranego dnia),
+    aby mógł dokończyć rezerwację już na swoim koncie.
     """
     guest_redirect = session.pop("guest_booking_redirect", None)
     if guest_redirect and isinstance(guest_redirect, dict) and user.is_patient:
         therapist_id = guest_redirect.get("therapist_id")
         specialization_id = guest_redirect.get("specialization_id")
+        day_iso = guest_redirect.get("day")
         if therapist_id and specialization_id:
             try:
-                flash("Zalogowano. Wybierz ponownie dzień i godzinę wizyty, aby dokończyć rezerwację.", "info")
-                return redirect(
-                    url_for(
-                        "patient.book_calendar",
-                        therapist_id=int(therapist_id),
-                        specialization_id=int(specialization_id),
-                    )
-                )
+                cal_params = {
+                    "therapist_id": int(therapist_id),
+                    "specialization_id": int(specialization_id),
+                }
+                if day_iso:
+                    parsed_day = date.fromisoformat(str(day_iso))
+                    cal_params["year"] = parsed_day.year
+                    cal_params["month"] = parsed_day.month
+                    cal_params["day"] = parsed_day.isoformat()
+
+                flash("Zalogowano. Wybierz godzinę wizyty, aby dokończyć rezerwację.", "info")
+                return redirect(url_for("patient.book_calendar", **cal_params))
             except (ValueError, TypeError):
                 pass
 

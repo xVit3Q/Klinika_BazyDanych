@@ -2168,3 +2168,53 @@ h1, h2, h3 {
         text-align: center;
     }
 }
+/* ============================================================================
+   OKNO LOGOWANIA / REJESTRACJI DLA NIEZALOGOWANEGO GOŚCIA W KALENDARZU WIZYT
+   ============================================================================ */
+.guest-modal-title {
+    text-align: center;
+    color: var(--danger, #dc2626);
+    font-size: 1.4rem;
+    font-weight: 800;
+    margin-top: 0.2rem;
+    margin-bottom: 1.1rem;
+}
+
+.guest-modal-summary {
+    padding: 1.5rem 1.4rem;
+    min-height: 195px;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
+}
+
+.guest-auth-modal-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 1rem;
+    margin-top: 1.25rem;
+    padding-top: 1rem;
+    border-top: 1px solid #e2e8f0;
+}
+
+.guest-auth-modal-actions .guest-auth-btn {
+    min-width: 165px;
+    width: auto;
+    text-align: center;
+    text-decoration: none;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+@media (max-width: 540px) {
+    .guest-auth-modal-actions {
+        flex-direction: column-reverse;
+        align-items: stretch;
+    }
+
+    .guest-auth-modal-actions .guest-auth-btn {
+        width: 100%;
+    }
+}

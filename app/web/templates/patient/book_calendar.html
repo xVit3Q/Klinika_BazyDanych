@@ -142,9 +142,11 @@
         </div>
 
         <div id="modalConfirmStep" hidden>
-            <h3>{{ 'Rozpoczęcie rezerwacji terminu' if current_user.is_authenticated else 'Wymagane logowanie do rezerwacji' }}</h3>
+            <h3 class="{% if not current_user.is_authenticated %}guest-modal-title{% endif %}">
+                {{ 'Rozpoczęcie rezerwacji terminu' if current_user.is_authenticated else 'Nie jesteś zalogowany!' }}
+            </h3>
 
-            <div class="modal-summary">
+            <div class="modal-summary {% if not current_user.is_authenticated %}guest-modal-summary{% endif %}">
                 <p>Specjalista: <strong>{{ therapist.user.full_name }}</strong></p>
                 <p>Specjalizacja: <strong>{{ specialization.name }}</strong></p>
                 <p>Wybrany termin: <strong id="popupDateTimeText"></strong></p>
@@ -153,8 +155,8 @@
                         Po kliknięciu „Zapisz się” termin zostanie zablokowany na <strong>15 minut</strong>, a następnie przejdziesz do wyboru metody płatności.
                     </p>
                 {% else %}
-                    <p style="margin-top: 0.6rem; color: var(--primary); font-size: 0.9rem;">
-                        Aby umówić wizytę, zaloguj się na konto pacjenta lub utwórz darmowe konto. Po zalogowaniu wybierz ponownie dzień i godzinę na swoim koncie, aby dokończyć rezerwację.
+                    <p style="margin-top: 0.85rem; color: var(--primary); font-size: 0.95rem; font-weight: 600;">
+                        Nie jesteś aktualnie zalogowany. Aby zarezerwować ten termin, musisz posiadać konto pacjenta — zaloguj się na swoje konto lub zarejestruj nowe.
                     </p>
                 {% endif %}
             </div>
@@ -175,13 +177,16 @@
                     </div>
                 </form>
             {% else %}
-                <div class="modal-actions">
-                    <a href="{{ url_for('patient.guest_login_redirect', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id) }}"
-                       class="btn-primary"
-                       style="text-decoration: none; text-align: center;">
-                        Przejdź do logowania
+                <div class="guest-auth-modal-actions">
+                    <a href="{{ url_for('patient.guest_login_redirect', target='login', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, day=calendar_data.selected_day.iso) }}"
+                       class="btn-secondary guest-auth-btn">
+                        Zaloguj się
                     </a>
-                    <button type="button" id="backToHoursBtn" class="btn-secondary">&larr; Zmień godzinę</button>
+
+                    <a href="{{ url_for('patient.guest_login_redirect', target='register', therapist_id=therapist.therapist_id, specialization_id=specialization.specialization_id, day=calendar_data.selected_day.iso) }}"
+                       class="btn-primary guest-auth-btn">
+                        Zarejestruj się
+                    </a>
                 </div>
             {% endif %}
         </div>
@@ -210,18 +215,26 @@ document.addEventListener("DOMContentLoaded", function () {
 
     slotButtons.forEach(function (btn) {
         btn.addEventListener("click", function () {
-            dateTimeText.textContent = this.dataset.dateFull + ", godz. " + this.dataset.slotLabel;
-            workDateInput.value = this.dataset.dateIso;
-            startTimeInput.value = this.dataset.slotStart;
+            if (dateTimeText) {
+                dateTimeText.textContent = this.dataset.dateFull + ", godz. " + this.dataset.slotLabel;
+            }
+            if (workDateInput) {
+                workDateInput.value = this.dataset.dateIso;
+            }
+            if (startTimeInput) {
+                startTimeInput.value = this.dataset.slotStart;
+            }
             hoursStep.hidden = true;
             confirmStep.hidden = false;
         });
     });
 
-    backToHoursBtn.addEventListener("click", function () {
-        confirmStep.hidden = true;
-        hoursStep.hidden = false;
-    });
+    if (backToHoursBtn) {
+        backToHoursBtn.addEventListener("click", function () {
+            confirmStep.hidden = true;
+            hoursStep.hidden = false;
+        });
+    }
 
     closeBtn.addEventListener("click", closeModal);
     overlay.addEventListener("click", function (event) {
