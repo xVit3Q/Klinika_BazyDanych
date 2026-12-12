@@ -1789,9 +1789,6 @@ def reschedule_reservation_route(reservation_id: int):
 # ==============================================================================
 # 4. ROZLICZANIE PŁATNOŚCI NA MIEJSCU PO ZAKOŃCZONEJ WIZYCIE
 # ==============================================================================
-# ==============================================================================
-# 4. ROZLICZANIE PŁATNOŚCI NA MIEJSCU PO ZAKOŃCZONEJ WIZYCIE
-# ==============================================================================
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required
 @role_required("therapist")

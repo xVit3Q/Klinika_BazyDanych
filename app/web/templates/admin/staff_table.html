@@ -1,0 +1,72 @@
+{% from "table_pagination.html" import render_table_pagination %}
+
+{% set search_q = staff_search_query | default('') %}
+{% set pagination_params = {
+    'q': search_q if search_q else None
+} %}
+
+{% if therapists %}
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Imię i nazwisko</th>
+                <th>Specjalizacje</th>
+                <th>Nr licencji (PWZ)</th>
+                <th style="width: 115px;">Akcje</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for therapist in therapists %}
+                <tr>
+                    <td>
+                        <a href="{{ url_for('admin.therapist_details', therapist_id=therapist.therapist_id) }}"
+                           class="therapist-link">
+                            {{ therapist.user.full_name }}
+                        </a>
+                    </td>
+                    <td>
+                        {% set active_specs = [] %}
+                        {% for link in therapist.therapist_specializations %}
+                            {% if link.is_active and link.specialization and link.specialization.is_active %}
+                                {% set _ = active_specs.append(link.specialization.name) %}
+                            {% endif %}
+                        {% endfor %}
+                        {{ active_specs | join(', ') if active_specs else 'Brak' }}
+                    </td>
+                    <td>{{ therapist.license_number }}</td>
+                    <td>
+                        <form method="POST"
+                              action="{{ url_for('admin.deactivate_therapist_route', therapist_id=therapist.therapist_id) }}"
+                              data-confirm="Czy na pewno chcesz dezaktywować profil terapeuty {{ therapist.user.full_name }}?"
+                              onsubmit="return confirm(this.dataset.confirm);">
+                            {% if csrf_token is defined %}
+                                <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                            {% endif %}
+                            {% if search_q %}
+                                <input type="hidden" name="q" value="{{ search_q }}">
+                            {% endif %}
+                            {% if staff_pagination %}
+                                <input type="hidden" name="page" value="{{ staff_pagination.page }}">
+                            {% endif %}
+                            <button type="submit" class="btn-danger btn-sm">Usuń</button>
+                        </form>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if staff_pagination and staff_pagination.total_items > 0 %}
+        <div class="table-pagination-footer">
+            {{ render_table_pagination(staff_pagination, 'admin.manage_staff', pagination_params, show_page_info=True) }}
+        </div>
+    {% endif %}
+{% else %}
+    {% if search_q %}
+        <p class="text-muted">
+            Brak aktywnych terapeutów spełniających kryterium „<strong>{{ search_q }}</strong>”.
+        </p>
+    {% else %}
+        <p class="text-muted">Brak aktywnych terapeutów w bazie danych.</p>
+    {% endif %}
+{% endif %}

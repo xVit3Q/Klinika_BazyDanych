@@ -4,7 +4,8 @@ from datetime import datetime
 from typing import Any
 
 from sqlalchemy import and_, func, or_
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
+from app.web.services.pagination_service import PaginationResult, paginate_select
 
 from app.clinic_settings import get_specialization_config
 from app.database import db
@@ -364,3 +365,210 @@ def deactivate_therapist(therapist_id: int) -> tuple[bool, str]:
 
     db.session.commit()
     return True, f"Dezaktywowano terapeutę {therapist.user.full_name} (można go przywrócić przy ponownym dodawaniu)."
+
+def _escape_like_pattern(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _case_insensitive_like_variants(token: str) -> list[str]:
+    """Zwraca warianty wielkości liter dla wzorca LIKE (także dla polskich znaków)."""
+    lower_val = token.lower()
+    variants = [lower_val]
+    cap_val = lower_val.capitalize()
+    if cap_val not in variants:
+        variants.append(cap_val)
+    upper_val = token.upper()
+    if upper_val not in variants:
+        variants.append(upper_val)
+    return [_escape_like_pattern(v) for v in variants]
+
+
+def _matches_word_prefix_ci(text: str, query_lower: str) -> bool:
+    """Sprawdza bez rozróżniania wielkości liter, czy dowolne słowo w `text` zaczyna się od `query_lower`."""
+    if not text or not query_lower:
+        return False
+    lower_text = text.lower()
+    if lower_text.startswith(query_lower):
+        return True
+    return any(word.startswith(query_lower) for word in lower_text.split())
+
+
+def _build_staff_search_filters(search_query: str) -> list[Any]:
+    """
+    Buduje warunki SQLAlchemy WHERE dla listy aktywnych terapeutów:
+    dopasowuje każdy wpisany wyraz po imieniu, nazwisku, specjalizacji,
+    numerze licencji (PWZ) lub loginie.
+    """
+    clean_query = (search_query or "").strip()
+    if not clean_query:
+        return []
+
+    conditions: list[Any] = []
+    for raw_token in clean_query.split():
+        token_clauses: list[Any] = []
+        spec_clauses: list[Any] = []
+
+        for escaped_term in _case_insensitive_like_variants(raw_token):
+            prefix_pattern = f"{escaped_term}%"
+            word_prefix_pattern = f"% {escaped_term}%"
+            contains_pattern = f"%{escaped_term}%"
+
+            token_clauses.extend(
+                [
+                    func.lower(User.first_name).like(prefix_pattern, escape="\\"),
+                    func.lower(User.last_name).like(prefix_pattern, escape="\\"),
+                    func.lower(User.email).like(prefix_pattern, escape="\\"),
+                    func.lower(Therapist.license_number).like(contains_pattern, escape="\\"),
+                ]
+            )
+            spec_clauses.extend(
+                [
+                    func.lower(Specialization.name).like(prefix_pattern, escape="\\"),
+                    func.lower(Specialization.name).like(word_prefix_pattern, escape="\\"),
+                ]
+            )
+
+        token_clauses.append(
+            Therapist.therapist_specializations.any(
+                and_(
+                    TherapistSpecialization.is_active.is_(True),
+                    TherapistSpecialization.specialization.has(
+                        and_(
+                            Specialization.is_active.is_(True),
+                            or_(*spec_clauses),
+                        )
+                    ),
+                )
+            )
+        )
+        conditions.append(or_(*token_clauses))
+
+    return conditions
+
+
+def search_active_therapists(
+    search_query: str = "",
+    page: int = 1,
+    per_page: int | None = None,
+) -> tuple[list[Therapist], PaginationResult]:
+    """Pobiera stronicowaną i przefiltrowaną listę aktywnych terapeutów."""
+    search_filters = _build_staff_search_filters(search_query)
+
+    base_stmt = (
+        db.select(Therapist)
+        .join(User, Therapist.user_id == User.user_id)
+        .where(
+            Therapist.is_active.is_(True),
+            *search_filters,
+        )
+        .order_by(User.last_name.asc(), User.first_name.asc(), Therapist.therapist_id.asc())
+    )
+
+    loader_options = (
+        joinedload(Therapist.user),
+        selectinload(Therapist.therapist_specializations).joinedload(
+            TherapistSpecialization.specialization
+        ),
+    )
+
+    pagination = paginate_select(
+        base_stmt=base_stmt,
+        page=page,
+        per_page=per_page,
+        loader_options=loader_options,
+        unique_results=False,
+    )
+
+    return list(pagination.items), pagination
+
+
+def get_staff_search_suggestions(
+    raw_query: str = "",
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania dla tabeli pracowników."""
+    clean_query = (raw_query or "").strip()
+    suggestions: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+
+    def _add_suggestion(value: str, category: str) -> None:
+        clean_val = value.strip()
+        if not clean_val:
+            return
+        key = clean_val.lower()
+        if key in seen_values or len(suggestions) >= limit:
+            return
+        seen_values.add(key)
+        suggestions.append({"value": clean_val, "category": category})
+
+    active_specs = list(
+        db.session.scalars(
+            db.select(Specialization.name)
+            .distinct()
+            .join(
+                TherapistSpecialization,
+                TherapistSpecialization.specialization_id == Specialization.specialization_id,
+            )
+            .join(Therapist, Therapist.therapist_id == TherapistSpecialization.therapist_id)
+            .where(
+                Therapist.is_active.is_(True),
+                TherapistSpecialization.is_active.is_(True),
+                Specialization.is_active.is_(True),
+            )
+            .order_by(Specialization.name.asc())
+        ).all()
+    )
+
+    active_staff_rows = db.session.execute(
+        db.select(User.first_name, User.last_name, Therapist.license_number)
+        .join(Therapist, Therapist.user_id == User.user_id)
+        .where(Therapist.is_active.is_(True))
+        .order_by(User.last_name.asc(), User.first_name.asc())
+    ).all()
+
+    if not clean_query:
+        for spec_name in active_specs[:2]:
+            _add_suggestion(spec_name, "Specjalizacja")
+        for first_name, last_name, _ in active_staff_rows:
+            _add_suggestion(f"{first_name} {last_name}", "Terapeuta")
+            if len(suggestions) >= limit:
+                break
+        return suggestions[:limit]
+
+    tokens = clean_query.split()
+    prefix_str = " ".join(tokens[:-1]).strip()
+    active_token = tokens[-1]
+    active_lower = active_token.lower()
+
+    def _compose_value(completed_token: str) -> str:
+        return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
+
+    for first_name, last_name, _ in active_staff_rows:
+        full_name = f"{first_name} {last_name}"
+        if len(tokens) > 1 and all(_matches_word_prefix_ci(full_name, t.lower()) for t in tokens):
+            _add_suggestion(full_name, "Terapeuta")
+        elif _matches_word_prefix_ci(full_name, active_lower):
+            _add_suggestion(_compose_value(full_name), "Terapeuta")
+        if len(suggestions) >= limit:
+            break
+
+    if len(suggestions) < limit:
+        for spec_name in active_specs:
+            if len(tokens) > 1 and all(_matches_word_prefix_ci(spec_name, t.lower()) for t in tokens):
+                _add_suggestion(spec_name, "Specjalizacja")
+            elif _matches_word_prefix_ci(spec_name, active_lower):
+                _add_suggestion(_compose_value(spec_name), "Specjalizacja")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit:
+        for _, _, license_num in active_staff_rows:
+            if not license_num:
+                continue
+            lic_lower = license_num.lower()
+            if lic_lower.startswith(active_lower) or active_lower in lic_lower:
+                _add_suggestion(_compose_value(license_num), "Nr licencji")
+            if len(suggestions) >= limit:
+                break
+
+    return suggestions[:limit]

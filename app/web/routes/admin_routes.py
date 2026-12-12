@@ -2,7 +2,17 @@ from datetime import date, datetime
 from decimal import Decimal
 import os
 
-from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    get_template_attribute,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from flask_login import login_required
 from sqlalchemy import text
 from sqlalchemy.exc import SQLAlchemyError
@@ -60,8 +70,10 @@ from app.web.services.staff_service import (
     find_therapists_by_full_name,
     get_active_specializations,
     get_all_therapists,
+    get_staff_search_suggestions,
     get_therapist_by_id,
     reactivate_therapist,
+    search_active_therapists,
 )
 from app.web.services.system_service import get_system_diagnostics
 
@@ -114,6 +126,41 @@ def _resolve_specialization_price(spec: Specialization) -> Decimal:
         return Decimal(str(existing_rate))
 
     return Decimal("150.00")
+
+
+def _render_staff_ajax_payload(search_query: str, page: int) -> dict[str, object]:
+    """Renderuje fragmenty HTML tabeli pracowników oraz przycisków paginacji dla zapytań AJAX."""
+    therapists, staff_pagination = search_active_therapists(
+        search_query=search_query,
+        page=page,
+    )
+
+    pagination_params = {
+        "q": search_query if search_query else None,
+    }
+
+    prev_html = ""
+    next_html = ""
+    if staff_pagination and staff_pagination.total_items > 0:
+        render_prev = get_template_attribute("table_pagination.html", "render_prev_page_button")
+        render_next = get_template_attribute("table_pagination.html", "render_next_page_button")
+        prev_html = str(render_prev(staff_pagination, "admin.manage_staff", pagination_params))
+        next_html = str(render_next(staff_pagination, "admin.manage_staff", pagination_params))
+
+    results_html = render_template(
+        "admin/staff_table.html",
+        therapists=therapists,
+        staff_pagination=staff_pagination,
+        staff_search_query=search_query,
+    )
+
+    return {
+        "prev_html": prev_html,
+        "next_html": next_html,
+        "results_html": results_html,
+        "page": staff_pagination.page if staff_pagination else 1,
+        "total_items": staff_pagination.total_items if staff_pagination else 0,
+    }
 
 
 # ==============================================================================
@@ -192,9 +239,43 @@ def health_check():
 @login_required
 @role_required("admin")
 def manage_staff():
-    """Zakładka zarządzania pracownikami z tabelą aktywnych terapeutów."""
-    therapists = get_all_therapists(include_inactive=False)
-    return render_template("admin/staff.html", therapists=therapists)
+    """Zakładka zarządzania pracownikami z wyszukiwarką i stronicowaną tabelą terapeutów."""
+    staff_search_query = request.args.get("q", default="", type=str).strip()
+    staff_page = request.args.get("page", default=1, type=int)
+
+    therapists, staff_pagination = search_active_therapists(
+        search_query=staff_search_query,
+        page=staff_page,
+    )
+
+    return render_template(
+        "admin/staff.html",
+        therapists=therapists,
+        staff_pagination=staff_pagination,
+        staff_search_query=staff_search_query,
+    )
+
+
+@admin_bp.route("/staff/suggestions", methods=["GET"])
+@login_required
+@role_required("admin")
+def staff_suggestions():
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w liście pracowników."""
+    q = request.args.get("q", default="", type=str)
+    suggestions = get_staff_search_suggestions(raw_query=q, limit=3)
+    return jsonify({"suggestions": suggestions})
+
+
+@admin_bp.route("/staff/search", methods=["GET"])
+@login_required
+@role_required("admin")
+def staff_search():
+    """Dynamicznie zwraca przefiltrowaną tabelę terapeutów oraz paginację (AJAX)."""
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_staff_ajax_payload(search_query=q, page=page)
+    return jsonify(payload)
 
 
 @admin_bp.route("/staff/<int:therapist_id>")
@@ -694,7 +775,16 @@ def deactivate_therapist_route(therapist_id: int):
         db.session.rollback()
         flash("Błąd bazy danych podczas zmiany statusu terapeuty.", "danger")
 
-    return redirect(url_for("admin.manage_staff"))
+    return_q = request.form.get("q", "").strip()
+    return_page = request.form.get("page", type=int)
+
+    return redirect(
+        url_for(
+            "admin.manage_staff",
+            q=return_q or None,
+            page=return_page if return_page and return_page > 1 else None,
+        )
+    )
 
 
 # ==============================================================================
