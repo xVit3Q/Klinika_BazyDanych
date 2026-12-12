@@ -2394,3 +2394,81 @@ h1, h2, h3 {
         justify-self: stretch;
     }
 }
+/* ============================================================================
+   UZUPEŁNIENIE STYLÓW PROFILU TERAPEUTY, PODGLĄDU ADMINA I TABELI TRANSAKCJI
+   ============================================================================ */
+.section-header-spaced {
+    margin-bottom: 1rem;
+}
+
+.mb-0 {
+    margin-bottom: 0 !important;
+}
+
+.profile-field-full {
+    grid-column: 1 / -1;
+}
+
+.therapist-avatar-empty-note {
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+.therapist-profile-layout {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.therapist-profile-layout .spec-admin-box {
+    grid-column: 1 / -1;
+}
+
+.spec-box-footer .btn-inline {
+    width: auto;
+}
+
+.admin-roles-hint {
+    font-size: 0.85rem;
+    margin-left: 0.4rem;
+}
+
+.profile-field-value-sm {
+    font-size: 0.94rem;
+}
+
+.tx-history-table .col-tx-date {
+    width: 170px;
+    white-space: nowrap;
+}
+
+.tx-history-table .col-tx-type {
+    width: 215px;
+}
+
+.tx-history-table .col-tx-amount {
+    width: 145px;
+    white-space: nowrap;
+}
+
+.tx-history-table .col-tx-balance {
+    width: 145px;
+    white-space: nowrap;
+}
+
+.tx-history-table td.nowrap-cell {
+    white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+    .therapist-profile-layout {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 560px) {
+    .therapist-profile-layout {
+        grid-template-columns: 1fr;
+    }
+}

@@ -16,6 +16,7 @@ from app.database.models import (
     WalletTransaction,
 )
 from app.web.services.schedule_service import POLISH_WEEKDAYS
+from app.web.services.notification_service import create_notification
 
 
 # ==============================================================================
@@ -346,6 +347,26 @@ def process_reservation_payment(
         reservation.status = "CONFIRMED"
         reservation.hold_expires_at = None
 
+        if therapist is not None and therapist.user_id:
+            spec_name = reservation.therapist_specialization.specialization.name
+            patient_name = patient.user.full_name
+            visit_date_str = reservation.start_at.strftime("%d.%m.%Y")
+            visit_time_str = (
+                f"{reservation.start_at.strftime('%H:%M')}–{reservation.end_at.strftime('%H:%M')}"
+            )
+            create_notification(
+                user_id=therapist.user_id,
+                category="INFO",
+                title=f"Nowa wizyta — płatność na miejscu ({spec_name})",
+                message=(
+                    f"Pacjent {patient_name} zarezerwował wizytę w dniu {visit_date_str} "
+                    f"({visit_time_str}) z płatnością na miejscu w gabinecie ({visit_price:.2f} PLN). "
+                    f"Pamiętaj o pobraniu należności i kliknięciu „Potwierdź wpłatę” w zakładce "
+                    f"„Zakończone wizyty” po odbyciu konsultacji."
+                ),
+                commit=False,
+            )
+
         summary = _build_booking_success_summary(
             reservation=reservation,
             amount_charged=Decimal("0.00"),
@@ -471,10 +492,12 @@ def process_reservation_payment(
 def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool, str]:
     """
     Rozlicza płatność 'Na miejscu' po odbyciu wizyty:
-    zmienia status płatności na PAID_ON_SITE, zwiększa saldo terapeuty
+    oznacza płatność jako opłaconą, zwiększa saldo terapeuty
     i dopisuje przychód do historii transakcji terapeuty.
     """
     now = datetime.now()
+    ensure_therapist_wallet_ready(therapist_id)
+
     reservation = db.session.scalars(
         db.select(Reservation)
         .where(Reservation.reservation_id == reservation_id)
@@ -484,21 +507,52 @@ def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool
     if (
         reservation is None
         or reservation.therapist_specialization.therapist_id != therapist_id
+        or not reservation.is_active
         or reservation.status != "CONFIRMED"
+        or reservation.end_at >= now
     ):
-        return False, "Nie znaleziono potwierdzonej wizyty do rozliczenia."
+        return False, "Nie znaleziono zakończonej wizyty do rozliczenia."
+
+    already_paid = any(
+        p.status in ("PAID", "PAID_ON_SITE") for p in reservation.payments
+    )
+    if already_paid:
+        return False, "Ta wizyta została już wcześniej oznaczona jako opłacona."
 
     on_site_payment = db.session.scalars(
         db.select(Payment)
         .where(
             Payment.reservation_id == reservation.reservation_id,
-            Payment.status == "PAY_ON_SITE",
+            Payment.method == "ON_SITE",
+            Payment.is_active.is_(True),
         )
         .with_for_update()
     ).first()
 
+    amount = (
+        Decimal(on_site_payment.amount)
+        if on_site_payment is not None and on_site_payment.amount is not None
+        else Decimal(reservation.price_at_booking or Decimal("0.00"))
+    )
+
     if on_site_payment is None:
-        return False, "Ta wizyta nie oczekuje na rozliczenie płatności na miejscu."
+        on_site_payment = Payment(
+            reservation_id=reservation.reservation_id,
+            patient_id=reservation.patient_id,
+            amount=amount,
+            method="ON_SITE",
+            verification_code=None,
+            is_code_used=True,
+            status="PAID",
+            paid_at=now,
+            is_active=True,
+            created_at=now,
+        )
+        db.session.add(on_site_payment)
+        db.session.flush()
+    else:
+        on_site_payment.status = "PAID"
+        on_site_payment.paid_at = now
 
     therapist = db.session.scalars(
         db.select(Therapist)
@@ -509,16 +563,16 @@ def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool
     if therapist is None:
         return False, "Nie znaleziono profilu terapeuty."
 
-    amount = Decimal(on_site_payment.amount)
-    bal_before = Decimal(therapist.balance)
+    bal_before = Decimal(therapist.balance or Decimal("0.00"))
     bal_after = bal_before + amount
-
     therapist.balance = bal_after
-    on_site_payment.status = "PAID_ON_SITE"
-    on_site_payment.paid_at = now
 
     spec_name = reservation.therapist_specialization.specialization.name
-    patient_name = reservation.patient.user.full_name
+    patient_name = (
+        reservation.patient.user.full_name
+        if reservation.patient and reservation.patient.user
+        else f"Pacjent #{reservation.patient_id}"
+    )
 
     db.session.add(
         WalletTransaction(
@@ -531,7 +585,7 @@ def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool
             balance_before=bal_before,
             balance_after=bal_after,
             description=(
-                f"Rozliczenie płatności na miejscu od pacjenta {patient_name}: {spec_name} "
+                f"Wpływ (Płatność na miejscu) za wizytę pacjenta {patient_name}: {spec_name} "
                 f"({reservation.start_at.strftime('%d.%m.%Y %H:%M')})"
             ),
             created_at=now,
@@ -539,7 +593,7 @@ def settle_on_site_payment(therapist_id: int, reservation_id: int) -> tuple[bool
     )
 
     db.session.commit()
-    return True, f"Potwierdzono otrzymanie płatności na miejscu ({amount:.2f} PLN) i doliczono do salda."
+    return True, f"Potwierdzono przyjęcie wpłaty na miejscu ({amount:.2f} PLN) i doliczono do salda."
 
 
 # ==============================================================================

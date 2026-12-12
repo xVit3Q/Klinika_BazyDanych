@@ -1,7 +1,9 @@
 import calendar
 from datetime import date, datetime, time, timedelta
 from decimal import Decimal
+import inspect
 import io
+import math
 import os
 import re
 from typing import Any
@@ -43,7 +45,11 @@ from app.web.services.booking_service import (
 from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 from app.web.services.notification_service import create_notification
 from app.web.services.pagination_service import PaginationResult, paginate_select
-from app.web.services.payment_service import refund_reservation_if_paid
+from app.web.services.payment_service import (
+    get_therapist_wallet_transactions,
+    refund_reservation_if_paid,
+    settle_on_site_payment,
+)
 from app.web.services.schedule_service import (
     POLISH_MONTHS,
     POLISH_WEEKDAYS,
@@ -70,6 +76,7 @@ MAX_AVATAR_BYTES = 20 * 1024 * 1024
 _DATE_FULL_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
 _DATE_MONTH_YEAR_RE = re.compile(r"^(\d{1,2})\.(\d{4})$")
 _DATE_DAY_MONTH_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})$")
+_TX_LABEL_DT_RE = re.compile(r"(\d{2}\.\d{2}\.\d{4})(?:[,\s]+(\d{2}:\d{2}))?")
 
 _POLISH_ASCII_MAP = str.maketrans("ąćęłńóśźż", "acelnoszz")
 
@@ -290,12 +297,12 @@ def _case_insensitive_like_variants(token: str) -> list[str]:
 def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
     """
     Buduje listę warunków SQLAlchemy WHERE na podstawie jednego pola tekstowego:
-    - pełna data DD.MM.RRRR (np. 01.01.2003) -> zakres jednego dnia (indeksowalny),
-    - miesiąc i rok MM.RRRR (np. 12.2026) -> zakres całego miesiąca (indeksowalny),
-    - dzień i miesiąc DD.MM (np. 10.12) -> dzień oraz miesiąc wizyty,
+    - pełna data DD.MM.RRRR -> zakres jednego dnia (indeksowalny),
+    - miesiąc i rok MM.RRRR -> zakres całego miesiąca (indeksowalny),
+    - dzień i miesiąc DD.MM -> dzień oraz miesiąc wizyty,
     - sama liczba 1..31 -> dzień miesiąca wizyty,
     - sama liczba >= 2000 -> rok wizyty (zakres roczny, indeksowalny),
-    - pełna nazwa miesiąca po polsku (np. 'marzec', 'MARZEC', 'marca') -> miesiąc wizyty,
+    - pełna nazwa miesiąca po polsku -> miesiąc wizyty,
     - dowolny inny tekst -> niewrażliwe na wielkość liter dopasowanie od początku słowa
       po imieniu pacjenta, nazwisku pacjenta lub nazwie specjalizacji.
     """
@@ -602,9 +609,12 @@ def _build_completed_visits(
 
     completed: list[dict] = []
     for res in pagination.items:
-        paid_payment = next((p for p in res.payments if p.status == "PAID"), None)
+        paid_payment = next(
+            (p for p in res.payments if p.status in ("PAID", "PAID_ON_SITE")),
+            None,
+        )
         if paid_payment is not None:
-            if paid_payment.method == "ON_SITE":
+            if paid_payment.method == "ON_SITE" or paid_payment.status == "PAID_ON_SITE":
                 payment_status_label = "Opłacona na miejscu"
             else:
                 payment_status_label = "Opłacona online"
@@ -698,6 +708,324 @@ def _render_completed_visits_ajax_payload(
         "results_html": results_html,
         "page": completed_pagination.page if completed_pagination else 1,
         "total_items": completed_pagination.total_items if completed_pagination else 0,
+    }
+
+
+def _read_attr(obj: Any, *names: str, default: Any = None) -> Any:
+    """Bezpiecznie odczytuje atrybut z obiektu ORM lub klucza ze słownika."""
+    for name in names:
+        if isinstance(obj, dict) and name in obj and obj[name] is not None:
+            return obj[name]
+        if hasattr(obj, name):
+            val = getattr(obj, name)
+            if val is not None:
+                return val
+    return default
+
+
+def _parse_tx_datetime(tx: Any, created_at_label: str) -> datetime | None:
+    """Wyciąga obiekt datetime z rekordu transakcji lub parsuje etykietę DD.MM.YYYY HH:MM."""
+    raw_dt = _read_attr(tx, "created_at", "timestamp", "occurred_at", "paid_at", "date")
+    if isinstance(raw_dt, datetime):
+        return raw_dt
+    if isinstance(raw_dt, date):
+        return datetime.combine(raw_dt, time.min)
+    if created_at_label:
+        match = _TX_LABEL_DT_RE.search(created_at_label)
+        if match:
+            date_part, time_part = match.groups()
+            fmt = "%d.%m.%Y %H:%M" if time_part else "%d.%m.%Y"
+            raw_str = f"{date_part} {time_part}" if time_part else date_part
+            try:
+                return datetime.strptime(raw_str, fmt)
+            except ValueError:
+                return None
+    return None
+
+
+def _paginate_items_list(items: list[Any], page: int = 1, per_page: int = 10):
+    """Tworzy obiekt PaginationResult zgodny z makrem `table_pagination.html`."""
+    effective_per_page = max(1, int(per_page or 10))
+    total_items = len(items)
+    total_pages = max(1, math.ceil(total_items / effective_per_page)) if total_items > 0 else 1
+    current_page = max(1, min(int(page or 1), total_pages))
+    start_idx = (current_page - 1) * effective_per_page
+    page_items = items[start_idx : start_idx + effective_per_page]
+
+    sig_params = inspect.signature(PaginationResult).parameters
+    candidate_values = {
+        "items": page_items,
+        "page": current_page,
+        "per_page": effective_per_page,
+        "total_items": total_items,
+        "total_pages": total_pages,
+        "has_prev": current_page > 1,
+        "has_next": current_page < total_pages,
+        "prev_page": current_page - 1 if current_page > 1 else None,
+        "next_page": current_page + 1 if current_page < total_pages else None,
+    }
+    kwargs = {k: v for k, v in candidate_values.items() if k in sig_params}
+    return page_items, PaginationResult(**kwargs)
+
+
+def _normalize_therapist_transaction(tx: Any) -> dict[str, Any]:
+    """Zachowuje format pól z `get_therapist_wallet_transactions` i dodaje metadane do filtrowania."""
+    created_at_label = str(_read_attr(tx, "created_at_label", default="")).strip()
+    dt_obj = _parse_tx_datetime(tx, created_at_label)
+    if not created_at_label:
+        created_at_label = dt_obj.strftime("%d.%m.%Y %H:%M") if dt_obj else "—"
+
+    type_label = str(_read_attr(tx, "type_label", default="")).strip()
+    description = str(_read_attr(tx, "description", default="")).strip()
+    amount_formatted = str(_read_attr(tx, "amount_formatted", default="")).strip()
+    balance_after_formatted = str(_read_attr(tx, "balance_after_formatted", default="—")).strip()
+    is_positive_raw = _read_attr(tx, "is_positive", default=None)
+
+    raw_amount = _read_attr(tx, "amount", default=None)
+    if raw_amount is not None:
+        abs_amount = abs(Decimal(str(raw_amount)))
+    else:
+        digits_match = re.search(r"(\d+(?:[.,]\d+)?)", amount_formatted)
+        abs_amount = (
+            Decimal(digits_match.group(1).replace(",", "."))
+            if digits_match
+            else Decimal("0.00")
+        )
+
+    is_positive = bool(is_positive_raw) if is_positive_raw is not None else not amount_formatted.startswith("-")
+    if not amount_formatted:
+        sign_prefix = "+" if is_positive else "-"
+        amount_formatted = f"{sign_prefix}{abs_amount:.2f} PLN"
+
+    return {
+        "dt": dt_obj,
+        "created_at_label": created_at_label,
+        "type_label": type_label or ("Wpłata" if is_positive else "Obciążenie"),
+        "description": description,
+        "is_positive": is_positive,
+        "abs_amount": abs_amount,
+        "amount_formatted": amount_formatted,
+        "balance_after_formatted": balance_after_formatted,
+        "reservation_id": _read_attr(tx, "reservation_id"),
+    }
+
+
+def _matches_transaction_query(item: dict[str, Any], search_query: str) -> bool:
+    """Sprawdza, czy transakcja pasuje do wpisanego zapytania (data, miesiąc, rok, rodzaj, opis, kwota)."""
+    clean_query = (search_query or "").strip()
+    if not clean_query:
+        return True
+
+    dt_obj: datetime | None = item.get("dt")
+    searchable_text = f"{item['type_label']} {item['description']}".strip()
+    if item.get("reservation_id"):
+        searchable_text = f"{searchable_text} #{item['reservation_id']}"
+
+    for raw_token in clean_query.split():
+        m_full = _DATE_FULL_RE.match(raw_token)
+        if m_full:
+            if dt_obj is None:
+                return False
+            day_num, month_num, year_num = map(int, m_full.groups())
+            try:
+                if dt_obj.date() != date(year_num, month_num, day_num):
+                    return False
+            except ValueError:
+                return False
+            continue
+
+        m_my = _DATE_MONTH_YEAR_RE.match(raw_token)
+        if m_my:
+            if dt_obj is None:
+                return False
+            month_num, year_num = map(int, m_my.groups())
+            if dt_obj.month != month_num or dt_obj.year != year_num:
+                return False
+            continue
+
+        m_dm = _DATE_DAY_MONTH_RE.match(raw_token)
+        if m_dm:
+            if dt_obj is None:
+                return False
+            day_num, month_num = map(int, m_dm.groups())
+            if dt_obj.day != day_num or dt_obj.month != month_num:
+                return False
+            continue
+
+        if raw_token.isdigit():
+            num_val = int(raw_token)
+            matched_date = False
+            if dt_obj is not None:
+                if 1 <= num_val <= 31 and dt_obj.day == num_val:
+                    matched_date = True
+                elif num_val >= 2000 and dt_obj.year == num_val:
+                    matched_date = True
+            matched_amount = (
+                f"{item['abs_amount']:.2f}".startswith(raw_token)
+                or str(int(item["abs_amount"])) == raw_token
+            )
+            if not (matched_date or matched_amount):
+                return False
+            continue
+
+        normalized_token = _normalize_search_token(raw_token)
+        if normalized_token in _POLISH_MONTH_NAMES:
+            if dt_obj is None or dt_obj.month != _POLISH_MONTH_NAMES[normalized_token]:
+                return False
+            continue
+
+        token_lower = raw_token.lower()
+        if not (
+            _matches_word_prefix_ci(searchable_text, token_lower)
+            or item["amount_formatted"].lower().startswith(token_lower)
+        ):
+            return False
+
+    return True
+
+
+def _build_therapist_transactions(
+    therapist_id: int,
+    search_query: str = "",
+    page: int = 1,
+    per_page: int = 10,
+) -> tuple[list[dict[str, Any]], PaginationResult]:
+    """Pobiera, filtruje i stronicuje historię transakcji portfela terapeuty."""
+    raw_transactions = get_therapist_wallet_transactions(therapist_id) or []
+    normalized_all = [_normalize_therapist_transaction(tx) for tx in raw_transactions]
+    filtered = [item for item in normalized_all if _matches_transaction_query(item, search_query)]
+    return _paginate_items_list(filtered, page=page, per_page=per_page)
+
+
+def _get_therapist_transactions_suggestions(
+    therapist_id: int,
+    raw_query: str = "",
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """Zwraca maksymalnie 3 podpowiedzi wyszukiwania dla historii transakcji terapeuty."""
+    raw_transactions = get_therapist_wallet_transactions(therapist_id) or []
+    normalized_all = [_normalize_therapist_transaction(tx) for tx in raw_transactions]
+
+    clean_query = (raw_query or "").strip()
+    suggestions: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+
+    def _add_suggestion(value: str, category: str) -> None:
+        clean_val = value.strip()
+        if not clean_val:
+            return
+        key = clean_val.lower()
+        if key in seen_values or len(suggestions) >= limit:
+            return
+        seen_values.add(key)
+        suggestions.append({"value": clean_val, "category": category})
+
+    if not clean_query:
+        for item in normalized_all:
+            _add_suggestion(item["type_label"], "Rodzaj operacji")
+            if len(suggestions) >= 2:
+                break
+
+        if normalized_all and normalized_all[0].get("dt") is not None:
+            latest_dt: datetime = normalized_all[0]["dt"]
+            month_display = _POLISH_MONTH_NOMINATIVE[latest_dt.month - 1][0]
+            _add_suggestion(month_display, "Miesiąc")
+            _add_suggestion(str(latest_dt.year), "Rok")
+
+        return suggestions[:limit]
+
+    tokens = clean_query.split()
+    prefix_str = " ".join(tokens[:-1]).strip()
+    active_token = tokens[-1]
+    active_lower = active_token.lower()
+
+    def _compose_value(completed_token: str) -> str:
+        return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
+
+    seen_types: list[str] = []
+    for item in normalized_all:
+        if item["type_label"] not in seen_types:
+            seen_types.append(item["type_label"])
+
+    for type_label in seen_types:
+        if len(tokens) > 1 and all(_matches_word_prefix_ci(type_label, t.lower()) for t in tokens):
+            _add_suggestion(type_label, "Rodzaj operacji")
+        elif _matches_word_prefix_ci(type_label, active_lower):
+            _add_suggestion(_compose_value(type_label), "Rodzaj operacji")
+        if len(suggestions) >= limit:
+            break
+
+    if len(suggestions) < limit:
+        for item in normalized_all:
+            desc = item["description"]
+            if len(tokens) > 1 and all(_matches_word_prefix_ci(desc, t.lower()) for t in tokens):
+                _add_suggestion(desc, "Opis")
+            elif _matches_word_prefix_ci(desc, active_lower):
+                _add_suggestion(_compose_value(desc), "Opis")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit and not active_token.isdigit():
+        norm_active = _normalize_search_token(active_token)
+        for display_month, ascii_month in _POLISH_MONTH_NOMINATIVE:
+            if display_month.lower().startswith(active_lower) or (
+                norm_active and ascii_month.startswith(norm_active)
+            ):
+                _add_suggestion(_compose_value(display_month), "Miesiąc")
+                if len(suggestions) >= limit:
+                    break
+
+    return suggestions[:limit]
+
+
+def _render_therapist_transactions_ajax_payload(
+    therapist: Therapist,
+    search_query: str,
+    page: int,
+    is_admin_preview: bool = False,
+) -> dict[str, Any]:
+    """Renderuje fragment HTML tabeli historii transakcji i paginacji dla zapytań AJAX."""
+    transactions, tx_pagination = _build_therapist_transactions(
+        therapist_id=therapist.therapist_id,
+        search_query=search_query,
+        page=page,
+    )
+
+    if is_admin_preview:
+        pagination_endpoint = "admin.therapist_profile"
+        pagination_params = {
+            "therapist_id": therapist.therapist_id,
+            "q": search_query if search_query else None,
+        }
+    else:
+        pagination_endpoint = "therapist.profile"
+        pagination_params = {
+            "q": search_query if search_query else None,
+        }
+
+    prev_html = ""
+    next_html = ""
+    if tx_pagination and tx_pagination.total_items > 0:
+        render_prev = get_template_attribute("table_pagination.html", "render_prev_page_button")
+        render_next = get_template_attribute("table_pagination.html", "render_next_page_button")
+        prev_html = str(render_prev(tx_pagination, pagination_endpoint, pagination_params))
+        next_html = str(render_next(tx_pagination, pagination_endpoint, pagination_params))
+
+    results_html = render_template(
+        "therapist/transaction_history_results.html",
+        therapist=therapist,
+        transactions=transactions,
+        tx_pagination=tx_pagination,
+        tx_search_query=search_query,
+        is_admin_preview=is_admin_preview,
+    )
+
+    return {
+        "prev_html": prev_html,
+        "next_html": next_html,
+        "results_html": results_html,
+        "page": tx_pagination.page if tx_pagination else 1,
+        "total_items": tx_pagination.total_items if tx_pagination else 0,
     }
 
 
@@ -1461,6 +1789,9 @@ def reschedule_reservation_route(reservation_id: int):
 # ==============================================================================
 # 4. ROZLICZANIE PŁATNOŚCI NA MIEJSCU PO ZAKOŃCZONEJ WIZYCIE
 # ==============================================================================
+# ==============================================================================
+# 4. ROZLICZANIE PŁATNOŚCI NA MIEJSCU PO ZAKOŃCZONEJ WIZYCIE
+# ==============================================================================
 @therapist_bp.route("/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
 @login_required
 @role_required("therapist")
@@ -1470,58 +1801,12 @@ def settle_onsite_route(reservation_id: int):
     if therapist is None:
         return redirect(url_for("auth.login"))
 
-    now = datetime.now()
     try:
-        reservation = db.session.scalars(
-            db.select(Reservation)
-            .join(
-                TherapistSpecialization,
-                Reservation.therapist_specialization_id
-                == TherapistSpecialization.therapist_specialization_id,
-            )
-            .where(
-                Reservation.reservation_id == reservation_id,
-                TherapistSpecialization.therapist_id == therapist.therapist_id,
-                Reservation.is_active.is_(True),
-                Reservation.status == "CONFIRMED",
-            )
-            .with_for_update()
-        ).first()
-
-        if reservation is None or reservation.end_at >= now:
-            flash("Nie znaleziono zakończonej wizyty do rozliczenia.", "warning")
-            return redirect(url_for("therapist.dashboard", tab="completed"))
-
-        already_paid = any(p.status == "PAID" for p in reservation.payments)
-        if already_paid:
-            flash("Ta wizyta została już wcześniej oznaczona jako opłacona.", "info")
-            return redirect(url_for("therapist.dashboard", tab="completed"))
-
-        amount = Decimal(reservation.price_at_booking or Decimal("0.00"))
-        existing_onsite = next(
-            (p for p in reservation.payments if p.method == "ON_SITE" and p.is_active),
-            None,
+        ok, message = settle_on_site_payment(
+            therapist_id=therapist.therapist_id,
+            reservation_id=reservation_id,
         )
-        if existing_onsite is not None:
-            existing_onsite.status = "PAID"
-            existing_onsite.paid_at = now
-        else:
-            db.session.add(
-                Payment(
-                    reservation_id=reservation.reservation_id,
-                    amount=amount,
-                    method="ON_SITE",
-                    status="PAID",
-                    paid_at=now,
-                    is_active=True,
-                )
-            )
-
-        if hasattr(therapist, "balance") and therapist.balance is not None:
-            therapist.balance = Decimal(therapist.balance) + amount
-
-        db.session.commit()
-        flash(f"Potwierdzono przyjęcie wpłaty na miejscu ({amount:.2f} PLN).", "success")
+        flash(message, "success" if ok else "warning")
     except SQLAlchemyError:
         db.session.rollback()
         flash("Wystąpił błąd bazy danych podczas potwierdzania wpłaty.", "danger")
@@ -1600,6 +1885,14 @@ def profile():
     start_in_edit_mode = request.args.get("edit") == "1"
     avatar_version = _get_therapist_avatar_version(therapist.therapist_id)
 
+    tx_search_query = request.args.get("q", default="", type=str).strip()
+    tx_page = request.args.get("page", default=1, type=int)
+    transactions, tx_pagination = _build_therapist_transactions(
+        therapist_id=therapist.therapist_id,
+        search_query=tx_search_query,
+        page=tx_page,
+    )
+
     return render_template(
         "therapist/profile.html",
         therapist=therapist,
@@ -1608,7 +1901,50 @@ def profile():
         wallet_balance=wallet_balance,
         start_in_edit_mode=start_in_edit_mode,
         avatar_version=avatar_version,
+        transactions=transactions,
+        tx_pagination=tx_pagination,
+        tx_search_query=tx_search_query,
+        is_admin_preview=False,
     )
+
+
+@therapist_bp.route("/profile/transactions/suggestions", methods=["GET"])
+@login_required
+@role_required("therapist")
+def profile_transactions_suggestions():
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w historii transakcji."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return jsonify({"suggestions": []}), 404
+
+    q = request.args.get("q", default="", type=str)
+    suggestions = _get_therapist_transactions_suggestions(
+        therapist_id=therapist.therapist_id,
+        raw_query=q,
+        limit=3,
+    )
+    return jsonify({"suggestions": suggestions})
+
+
+@therapist_bp.route("/profile/transactions/search", methods=["GET"])
+@login_required
+@role_required("therapist")
+def profile_transactions_search():
+    """Dynamicznie zwraca przefiltrowaną historię transakcji oraz paginację (AJAX)."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return jsonify({"error": "Brak profilu terapeuty."}), 404
+
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_therapist_transactions_ajax_payload(
+        therapist=therapist,
+        search_query=q,
+        page=page,
+        is_admin_preview=False,
+    )
+    return jsonify(payload)
 
 
 @therapist_bp.route("/profile/avatar", methods=["POST"])

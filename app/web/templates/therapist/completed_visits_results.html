@@ -45,6 +45,9 @@
                                   action="{{ settle_action }}"
                                   data-confirm="Potwierdzić przyjęcie płatności na miejscu ({{ visit.price_formatted }}) od pacjenta {{ visit.patient_name }}?"
                                   onsubmit="return confirm(this.dataset.confirm);">
+                                {% if csrf_token is defined %}
+                                    <input type="hidden" name="csrf_token" value="{{ csrf_token() }}">
+                                {% endif %}
                                 {% if search_q %}
                                     <input type="hidden" name="q" value="{{ search_q }}">
                                 {% endif %}

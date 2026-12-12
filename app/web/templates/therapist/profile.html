@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "table_pagination.html" import render_prev_page_button, render_next_page_button %}
 
 {% block title %}Profil terapeuty — KlinikaMed{% endblock %}
 
@@ -7,10 +8,10 @@
    SEKCJA 1: DANE PROFILOWE TERAPEUTY (TRYB PODGLĄDU <-> TRYB EDYCJI)
    ============================================================================ #}
 <section class="card">
-    <div class="section-header" style="margin-bottom: 1rem;">
+    <div class="section-header section-header-spaced">
         <div>
             <h1>Profil terapeuty</h1>
-            <p class="subtitle" style="margin-bottom: 0;">
+            <p class="subtitle mb-0">
                 Dane Twojego konta pracownika, telefon i e-mail kontaktowy widoczne dla pacjentów, saldo oraz historia transakcji.
             </p>
         </div>
@@ -35,7 +36,7 @@
         </div>
 
         <div class="therapist-avatar-controls">
-            <span class="profile-field-label" style="margin-bottom: 0;">Zdjęcie profilowe</span>
+            <span class="profile-field-label mb-0">Zdjęcie profilowe</span>
 
             <div class="therapist-avatar-actions">
                 <button type="button" id="openAvatarModalBtn" class="btn-primary btn-inline">
@@ -151,7 +152,7 @@
             </div>
 
             {# Przypisane specjalizacje — zarządzane przez administratora #}
-            <div class="profile-field-box" style="grid-column: 1 / -1;">
+            <div class="profile-field-box profile-field-full">
                 <span class="profile-field-label">Przypisane specjalizacje (nadawane przez administratora)</span>
                 {% if active_specializations %}
                     <div class="spec-badges-list">
@@ -236,42 +237,65 @@
 {# ============================================================================
    SEKCJA 2: HISTORIA TRANSAKCJI ZWIĄZANYCH Z WIZYTAMI
    ============================================================================ #}
-<section class="card">
-    <h2>Historia transakcji</h2>
-    <p class="subtitle">
-        Zestawienie wpływów za opłacone wizyty, korekt przy zwrotach oraz salda początkowego.
-    </p>
+{% set tx_search_url = url_for('therapist.profile_transactions_search') %}
+{% set tx_suggestions_url = url_for('therapist.profile_transactions_suggestions') %}
+{% set tx_base_url = url_for('therapist.profile') %}
+{% set search_q = tx_search_query | default('') %}
+{% set pagination_params = {'q': search_q if search_q else None} %}
 
-    {% if transactions %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th style="width: 155px;">Data i godzina</th>
-                    <th style="width: 195px;">Rodzaj operacji</th>
-                    <th>Opis</th>
-                    <th style="width: 130px;">Kwota</th>
-                    <th style="width: 135px;">Saldo po</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for tx in transactions %}
-                    <tr>
-                        <td>{{ tx.created_at_label }}</td>
-                        <td><strong>{{ tx.type_label }}</strong></td>
-                        <td>{{ tx.description }}</td>
-                        <td>
-                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
-                                {{ tx.amount_formatted }}
-                            </span>
-                        </td>
-                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji na Twoim koncie.</p>
-    {% endif %}
+<section class="card" id="transaction-history-section">
+    <div class="section-header section-header-spaced">
+        <div>
+            <h2>Historia transakcji</h2>
+            <p class="subtitle mb-0">
+                Zestawienie wpływów za opłacone wizyty, korekt przy zwrotach oraz salda początkowego.
+            </p>
+        </div>
+    </div>
+
+    <div class="completed-visits-toolbar">
+        <div class="completed-visits-toolbar-left" id="tx-pagination-prev">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_prev_page_button(tx_pagination, 'therapist.profile', pagination_params) }}
+            {% endif %}
+        </div>
+
+        <form id="tx-search-form"
+              class="completed-visits-search-form"
+              method="GET"
+              action="{{ tx_base_url }}"
+              data-search-url="{{ tx_search_url }}"
+              data-suggestions-url="{{ tx_suggestions_url }}"
+              data-base-url="{{ tx_base_url }}"
+              autocomplete="off">
+            <div class="search-autocomplete-wrapper">
+                <input type="text"
+                       id="tx-search-input"
+                       name="q"
+                       class="form-control completed-visits-search-input"
+                       value="{{ search_q }}"
+                       placeholder="Szukaj: rodzaj operacji, opis, dzień, miesiąc, kwota..."
+                       aria-label="Szukaj w historii transakcji">
+                <div id="tx-suggestions-dropdown"
+                     class="search-suggestions-dropdown"
+                     role="listbox"
+                     hidden></div>
+            </div>
+            <button type="submit" class="btn-secondary completed-visits-search-btn">
+                Szukaj
+            </button>
+        </form>
+
+        <div class="completed-visits-toolbar-right" id="tx-pagination-next">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_next_page_button(tx_pagination, 'therapist.profile', pagination_params) }}
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="tx-results-container">
+        {% include "therapist/transaction_history_results.html" %}
+    </div>
 </section>
 
 <script>
@@ -403,6 +427,12 @@ document.addEventListener("DOMContentLoaded", function () {
 
         avatarModal.addEventListener("click", function (e) {
             if (e.target === avatarModal) {
+                closeAvatarModal();
+            }
+        });
+
+        document.addEventListener("keydown", function (e) {
+            if (e.key === "Escape" && !avatarModal.hidden) {
                 closeAvatarModal();
             }
         });
@@ -613,6 +643,227 @@ document.addEventListener("DOMContentLoaded", function () {
 
     if (startInEditMode) {
         enterEditMode();
+    }
+
+    const txSection = document.getElementById("transaction-history-section");
+    const txForm = document.getElementById("tx-search-form");
+    const txInput = document.getElementById("tx-search-input");
+    const txDropdown = document.getElementById("tx-suggestions-dropdown");
+    const txPrevSlot = document.getElementById("tx-pagination-prev");
+    const txNextSlot = document.getElementById("tx-pagination-next");
+    const txResultsContainer = document.getElementById("tx-results-container");
+
+    if (txForm && txInput && txDropdown && txResultsContainer) {
+        const searchUrl = txForm.dataset.searchUrl;
+        const suggestionsUrl = txForm.dataset.suggestionsUrl;
+        const baseUrl = txForm.dataset.baseUrl;
+
+        let searchTimer = null;
+        let suggestTimer = null;
+        let activeIndex = -1;
+        let currentSuggestions = [];
+        let searchController = null;
+
+        function updateBrowserUrl(q, page) {
+            const url = new URL(baseUrl, window.location.origin);
+            if (q) url.searchParams.set("q", q);
+            if (page && Number(page) > 1) url.searchParams.set("page", String(page));
+            window.history.replaceState({}, "", url.toString());
+        }
+
+        function syncTopPagination(data) {
+            const bottomNav = txResultsContainer.querySelector(".table-pagination-nav");
+
+            if (txPrevSlot) {
+                if (typeof data.prev_html === "string") {
+                    txPrevSlot.innerHTML = data.prev_html;
+                } else if (bottomNav && bottomNav.firstElementChild) {
+                    txPrevSlot.innerHTML = bottomNav.firstElementChild.outerHTML;
+                } else {
+                    txPrevSlot.innerHTML = "";
+                }
+            }
+
+            if (txNextSlot) {
+                if (typeof data.next_html === "string") {
+                    txNextSlot.innerHTML = data.next_html;
+                } else if (bottomNav && bottomNav.lastElementChild) {
+                    txNextSlot.innerHTML = bottomNav.lastElementChild.outerHTML;
+                } else {
+                    txNextSlot.innerHTML = "";
+                }
+            }
+        }
+
+        function hideDropdown() {
+            txDropdown.hidden = true;
+            txDropdown.innerHTML = "";
+            activeIndex = -1;
+            currentSuggestions = [];
+        }
+
+        function renderSuggestions(items) {
+            currentSuggestions = items || [];
+            activeIndex = -1;
+
+            if (!currentSuggestions.length) {
+                hideDropdown();
+                return;
+            }
+
+            txDropdown.innerHTML = "";
+            currentSuggestions.forEach((item, idx) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "search-suggestion-item";
+                btn.dataset.index = String(idx);
+
+                const valSpan = document.createElement("span");
+                valSpan.textContent = item.value;
+
+                const catSpan = document.createElement("span");
+                catSpan.className = "search-suggestion-category";
+                catSpan.textContent = item.category;
+
+                btn.appendChild(valSpan);
+                btn.appendChild(catSpan);
+
+                btn.addEventListener("mouseenter", () => highlightSuggestion(idx));
+                btn.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    applySuggestion(item.value);
+                });
+
+                txDropdown.appendChild(btn);
+            });
+
+            txDropdown.hidden = false;
+        }
+
+        function highlightSuggestion(idx) {
+            activeIndex = idx;
+            const buttons = txDropdown.querySelectorAll(".search-suggestion-item");
+            buttons.forEach((b, i) => {
+                b.classList.toggle("is-active", i === idx);
+            });
+        }
+
+        function applySuggestion(value) {
+            txInput.value = value;
+            hideDropdown();
+            fetchResults(value, 1);
+        }
+
+        async function fetchSuggestions(query) {
+            try {
+                const url = new URL(suggestionsUrl, window.location.origin);
+                if (query) url.searchParams.set("q", query);
+                const resp = await fetch(url.toString(), {
+                    headers: { "X-Requested-With": "XMLHttpRequest" },
+                });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (document.activeElement === txInput) {
+                    renderSuggestions(data.suggestions || []);
+                }
+            } catch (_) {
+                /* Ignoruj przerwane żądania */
+            }
+        }
+
+        async function fetchResults(query, page = 1, scrollIntoView = false) {
+            if (searchController) searchController.abort();
+            searchController = new AbortController();
+
+            try {
+                const url = new URL(searchUrl, window.location.origin);
+                if (query) url.searchParams.set("q", query);
+                if (page && Number(page) > 1) url.searchParams.set("page", String(page));
+
+                const resp = await fetch(url.toString(), {
+                    signal: searchController.signal,
+                    headers: { "X-Requested-With": "XMLHttpRequest" },
+                });
+                if (!resp.ok) return;
+
+                const data = await resp.json();
+                if (typeof data.results_html === "string") {
+                    txResultsContainer.innerHTML = data.results_html;
+                    syncTopPagination(data);
+                    updateBrowserUrl(query, data.page || page);
+                    if (scrollIntoView && txSection) {
+                        txSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    }
+                }
+            } catch (err) {
+                if (err.name !== "AbortError") {
+                    console.error("Błąd filtrowania historii transakcji:", err);
+                }
+            }
+        }
+
+        txInput.addEventListener("focus", () => {
+            fetchSuggestions(txInput.value.trim());
+        });
+
+        txInput.addEventListener("input", () => {
+            const q = txInput.value.trim();
+
+            clearTimeout(suggestTimer);
+            suggestTimer = setTimeout(() => fetchSuggestions(q), 140);
+
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => fetchResults(q, 1), 220);
+        });
+
+        txInput.addEventListener("keydown", (e) => {
+            if (txDropdown.hidden || !currentSuggestions.length) {
+                if (e.key === "Escape") hideDropdown();
+                return;
+            }
+
+            if (e.key === "ArrowDown") {
+                e.preventDefault();
+                const next = (activeIndex + 1) % currentSuggestions.length;
+                highlightSuggestion(next);
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                const prev = (activeIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
+                highlightSuggestion(prev);
+            } else if (e.key === "Enter" && activeIndex >= 0) {
+                e.preventDefault();
+                applySuggestion(currentSuggestions[activeIndex].value);
+            } else if (e.key === "Escape") {
+                hideDropdown();
+            }
+        });
+
+        txForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            hideDropdown();
+            fetchResults(txInput.value.trim(), 1);
+        });
+
+        if (txSection) {
+            txSection.addEventListener("click", (e) => {
+                const link = e.target.closest("a[href]");
+                if (!link) return;
+
+                const targetUrl = new URL(link.href, window.location.origin);
+                const pageParam = targetUrl.searchParams.get("page");
+                if (pageParam) {
+                    e.preventDefault();
+                    const qParam = targetUrl.searchParams.get("q") || txInput.value.trim();
+                    fetchResults(qParam, Number(pageParam), true);
+                }
+            });
+        }
+
+        document.addEventListener("click", (e) => {
+            if (!txForm.contains(e.target)) {
+                hideDropdown();
+            }
+        });
     }
 });
 </script>

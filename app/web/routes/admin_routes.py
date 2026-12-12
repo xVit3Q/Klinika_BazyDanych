@@ -27,8 +27,11 @@ from app.web.forms.admin_forms import (
 )
 from app.web.routes.therapist_routes import (
     _build_completed_visits,
+    _build_therapist_transactions,
     _get_completed_visits_suggestions,
+    _get_therapist_transactions_suggestions,
     _render_completed_visits_ajax_payload,
+    _render_therapist_transactions_ajax_payload,
 )
 from app.web.services.booking_service import (
     build_patient_booking_calendar,
@@ -38,7 +41,6 @@ from app.web.services.payment_service import (
     adjust_wallet_balance_for_testing,
     ensure_patient_wallet_ready,
     ensure_therapist_wallet_ready,
-    get_therapist_wallet_transactions,
     settle_on_site_payment,
 )
 from app.web.services.schedule_service import (
@@ -365,7 +367,13 @@ def therapist_profile(therapist_id: int):
             }
         )
 
-    transactions = get_therapist_wallet_transactions(therapist.therapist_id)
+    tx_search_query = request.args.get("q", default="", type=str).strip()
+    tx_page = request.args.get("page", default=1, type=int)
+    transactions, tx_pagination = _build_therapist_transactions(
+        therapist_id=therapist.therapist_id,
+        search_query=tx_search_query,
+        page=tx_page,
+    )
     avatar_version = _get_therapist_avatar_version(therapist.therapist_id)
 
     return render_template(
@@ -376,6 +384,9 @@ def therapist_profile(therapist_id: int):
         active_specializations=active_specializations,
         all_specializations=all_specializations,
         transactions=transactions,
+        tx_pagination=tx_pagination,
+        tx_search_query=tx_search_query,
+        is_admin_preview=True,
         avatar_version=avatar_version,
         stats={
             "upcoming_visits": upcoming_count,
@@ -383,6 +394,45 @@ def therapist_profile(therapist_id: int):
             "active_schedules": active_schedules_count,
         },
     )
+
+
+@admin_bp.route("/staff/<int:therapist_id>/profile/transactions/suggestions", methods=["GET"])
+@login_required
+@role_required("admin")
+def therapist_profile_transactions_suggestions(therapist_id: int):
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w historii transakcji w podglądzie admina."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        return jsonify({"suggestions": []}), 404
+
+    q = request.args.get("q", default="", type=str)
+    suggestions = _get_therapist_transactions_suggestions(
+        therapist_id=therapist.therapist_id,
+        raw_query=q,
+        limit=3,
+    )
+    return jsonify({"suggestions": suggestions})
+
+
+@admin_bp.route("/staff/<int:therapist_id>/profile/transactions/search", methods=["GET"])
+@login_required
+@role_required("admin")
+def therapist_profile_transactions_search(therapist_id: int):
+    """Dynamicznie zwraca przefiltrowaną historię transakcji w podglądzie profilu admina (AJAX)."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        return jsonify({"error": "Nie znaleziono wybranego terapeuty."}), 404
+
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_therapist_transactions_ajax_payload(
+        therapist=therapist,
+        search_query=q,
+        page=page,
+        is_admin_preview=True,
+    )
+    return jsonify(payload)
 
 
 @admin_bp.route("/staff/<int:therapist_id>/avatar/delete", methods=["POST"])
@@ -955,17 +1005,23 @@ def reschedule_therapist_reservation_route(therapist_id: int, reservation_id: in
     )
 
 
-@admin_bp.route("/staff/<int:therapist_id>/reservations/<int:reservation_id>/settle-onsite", methods=["POST"])
+@admin_bp.route(
+    "/therapists/<int:therapist_id>/reservations/<int:reservation_id>/settle-onsite",
+    methods=["POST"],
+)
 @login_required
 @role_required("admin")
 def settle_therapist_onsite_route(therapist_id: int, reservation_id: int):
-    """Potwierdza uregulowanie płatności na miejscu z poziomu podglądu panelu terapeuty."""
+    """Potwierdza uregulowanie płatności na miejscu w imieniu terapeuty (podgląd admina)."""
     try:
-        ok, msg = settle_on_site_payment(therapist_id, reservation_id)
-        flash(msg, "success" if ok else "danger")
+        ok, message = settle_on_site_payment(
+            therapist_id=therapist_id,
+            reservation_id=reservation_id,
+        )
+        flash(message, "success" if ok else "warning")
     except SQLAlchemyError:
         db.session.rollback()
-        flash("Wystąpił błąd podczas rozliczania płatności na miejscu.", "danger")
+        flash("Wystąpił błąd bazy danych podczas potwierdzania wpłaty.", "danger")
 
     return_q = request.form.get("q", "").strip()
     return_page = request.form.get("page", type=int)

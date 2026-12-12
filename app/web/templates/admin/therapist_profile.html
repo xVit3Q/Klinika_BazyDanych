@@ -1,101 +1,14 @@
 {% extends "base.html" %}
+{% from "table_pagination.html" import render_prev_page_button, render_next_page_button %}
 
 {% block title %}Profil terapeuty: {{ user.full_name }} — Podgląd administratora{% endblock %}
 
 {% block content %}
-<style>
-    .therapist-profile-layout {
-        display: grid;
-        grid-template-columns: repeat(4, minmax(0, 1fr));
-        gap: 1rem;
-        margin-bottom: 1rem;
-    }
-    .therapist-profile-layout .spec-admin-box {
-        grid-column: 1 / -1;
-    }
-    .therapist-avatar-panel {
-        display: flex;
-        align-items: center;
-        gap: 1.4rem;
-        flex-wrap: wrap;
-        background: #f8fafc;
-        border: 1px solid #cbd5e1;
-        border-radius: 12px;
-        padding: 1.15rem 1.3rem;
-        margin-bottom: 1rem;
-    }
-    .therapist-avatar-preview-box {
-        width: 132px;
-        height: 132px;
-        flex-shrink: 0;
-        border-radius: 16px;
-        overflow: hidden;
-        border: 2px solid #cbd5e1;
-        background: #e2e8f0;
-        box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
-    }
-    .therapist-avatar-preview-img {
-        width: 100%;
-        height: 100%;
-        object-fit: cover;
-        object-position: center 20%;
-        display: block;
-    }
-    .therapist-avatar-placeholder {
-        width: 100%;
-        height: 100%;
-        background-color: #174a78;
-        color: #ffffff;
-        font-weight: 700;
-        font-size: 2.15rem;
-        letter-spacing: 0.03em;
-        display: flex;
-        align-items: center;
-        justify-content: center;
-        user-select: none;
-    }
-    .therapist-avatar-controls {
-        display: flex;
-        flex-direction: column;
-        gap: 0.65rem;
-        align-items: flex-start;
-    }
-    .therapist-avatar-actions {
-        display: flex;
-        align-items: center;
-        gap: 0.75rem;
-        flex-wrap: wrap;
-    }
-    .therapist-avatar-actions form {
-        margin: 0;
-        display: inline-flex;
-    }
-    .therapist-avatar-actions .btn-inline {
-        width: auto !important;
-        display: inline-flex;
-        align-items: center;
-        justify-content: center;
-        padding: 0.62rem 1.25rem;
-        font-size: 0.95rem;
-        line-height: 1.2;
-    }
-    @media (max-width: 960px) {
-        .therapist-profile-layout {
-            grid-template-columns: repeat(2, minmax(0, 1fr));
-        }
-    }
-    @media (max-width: 560px) {
-        .therapist-profile-layout {
-            grid-template-columns: 1fr;
-        }
-    }
-</style>
-
 <section class="card">
-    <div class="section-header" style="margin-bottom: 1rem;">
+    <div class="section-header section-header-spaced">
         <div>
             <h1>Profil terapeuty — {{ user.full_name }}</h1>
-            <p class="subtitle" style="margin-bottom: 0;">
+            <p class="subtitle mb-0">
                 Podgląd danych osobowych, zarządzanie specjalizacjami pracownika, saldo oraz historia transakcji.
             </p>
         </div>
@@ -126,7 +39,7 @@
         </div>
 
         <div class="therapist-avatar-controls">
-            <span class="profile-field-label" style="margin-bottom: 0;">Zdjęcie profilowe pracownika</span>
+            <span class="profile-field-label mb-0">Zdjęcie profilowe pracownika</span>
 
             {% if avatar_version %}
                 <div class="therapist-avatar-actions">
@@ -140,7 +53,7 @@
                     </form>
                 </div>
             {% else %}
-                <p class="text-muted" style="font-size: 0.9rem; margin: 0;">
+                <p class="text-muted therapist-avatar-empty-note">
                     Pracownik nie wgrał jeszcze zdjęcia profilowego.
                 </p>
             {% endif %}
@@ -205,7 +118,7 @@
                                             <strong>{{ spec.name }}</strong>
                                             <span class="text-muted">({{ spec.price }})</span>
                                             {% if spec.is_assigned and spec.upcoming_visits > 0 %}
-                                                <span class="badge badge-info" style="margin-bottom: 0;">
+                                                <span class="badge badge-info mb-0">
                                                     Zaplanowane wizyty: {{ spec.upcoming_visits }}
                                                 </span>
                                             {% endif %}
@@ -233,13 +146,13 @@
 
                 {# Kompaktowe przyciski Edytuj / Zapisz + Anuluj w prawym dolnym rogu #}
                 <div class="spec-box-footer">
-                    <button type="button" id="editSpecsBtn" class="btn-primary btn-inline btn-sm" style="width: auto;">
+                    <button type="button" id="editSpecsBtn" class="btn-primary btn-inline btn-sm">
                         Edytuj
                     </button>
-                    <button type="submit" id="saveSpecsBtn" class="btn-primary btn-inline btn-sm" style="width: auto;" hidden>
+                    <button type="submit" id="saveSpecsBtn" class="btn-primary btn-inline btn-sm" hidden>
                         Zapisz
                     </button>
-                    <button type="button" id="cancelSpecsBtn" class="btn-secondary btn-inline btn-sm" style="width: auto;" hidden>
+                    <button type="button" id="cancelSpecsBtn" class="btn-secondary btn-inline btn-sm" hidden>
                         Anuluj
                     </button>
                 </div>
@@ -254,7 +167,7 @@
         Dane techniczne konta pracownika, status aktywności w bazie oraz statystyki przyjęć.
     </p>
 
-    <div class="profile-grid" style="margin-bottom: 0;">
+    <div class="profile-grid mb-0">
         <div class="profile-field-box">
             <span class="profile-field-label">Identyfikatory w bazie danych</span>
             <div class="profile-field-value">
@@ -266,11 +179,11 @@
             <span class="profile-field-label">Status konta i profilu</span>
             <div>
                 {% if user.is_active and therapist.is_active %}
-                    <span class="badge badge-success" style="margin-bottom: 0;">Aktywny</span>
+                    <span class="badge badge-success mb-0">Aktywny</span>
                 {% else %}
-                    <span class="badge badge-danger" style="margin-bottom: 0;">Nieaktywny</span>
+                    <span class="badge badge-danger mb-0">Nieaktywny</span>
                 {% endif %}
-                <span class="text-muted" style="font-size: 0.85rem; margin-left: 0.4rem;">
+                <span class="text-muted admin-roles-hint">
                     Role: {{ user.roles | join(', ') }}
                 </span>
             </div>
@@ -278,7 +191,7 @@
 
         <div class="profile-field-box">
             <span class="profile-field-label">Data utworzenia i ostatniej aktualizacji</span>
-            <div class="profile-field-value" style="font-size: 0.94rem;">
+            <div class="profile-field-value profile-field-value-sm">
                 Utworzono: {{ therapist.created_at.strftime('%d.%m.%Y %H:%M') }}<br>
                 Aktualizacja: {{ therapist.updated_at.strftime('%d.%m.%Y %H:%M') }}
             </div>
@@ -286,7 +199,7 @@
 
         <div class="profile-field-box">
             <span class="profile-field-label">Statystyki grafiku i wizyt</span>
-            <div class="profile-field-value" style="font-size: 0.94rem;">
+            <div class="profile-field-value profile-field-value-sm">
                 Nadchodzące wizyty: <strong>{{ stats.upcoming_visits }}</strong> &bull;
                 Zakończone: <strong>{{ stats.completed_visits }}</strong><br>
                 Nadchodzące bloki grafiku: <strong>{{ stats.active_schedules }}</strong>
@@ -295,42 +208,65 @@
     </div>
 </section>
 
-<section class="card">
-    <h2>Historia transakcji terapeuty</h2>
-    <p class="subtitle">
-        Pełny rejestr wpływów z wizyt, korekt przy zwrotach dla pacjentów oraz operacji testowych.
-    </p>
+{% set tx_search_url = url_for('admin.therapist_profile_transactions_search', therapist_id=therapist.therapist_id) %}
+{% set tx_suggestions_url = url_for('admin.therapist_profile_transactions_suggestions', therapist_id=therapist.therapist_id) %}
+{% set tx_base_url = url_for('admin.therapist_profile', therapist_id=therapist.therapist_id) %}
+{% set search_q = tx_search_query | default('') %}
+{% set pagination_params = {'therapist_id': therapist.therapist_id, 'q': search_q if search_q else None} %}
 
-    {% if transactions %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th style="width: 155px;">Data i godzina</th>
-                    <th style="width: 195px;">Rodzaj operacji</th>
-                    <th>Opis</th>
-                    <th style="width: 130px;">Kwota</th>
-                    <th style="width: 135px;">Saldo po</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for tx in transactions %}
-                    <tr>
-                        <td>{{ tx.created_at_label }}</td>
-                        <td><strong>{{ tx.type_label }}</strong></td>
-                        <td>{{ tx.description }}</td>
-                        <td>
-                            <span class="{% if tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
-                                {{ tx.amount_formatted }}
-                            </span>
-                        </td>
-                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji na koncie terapeuty.</p>
-    {% endif %}
+<section class="card" id="transaction-history-section">
+    <div class="section-header section-header-spaced">
+        <div>
+            <h2>Historia transakcji terapeuty</h2>
+            <p class="subtitle mb-0">
+                Pełny rejestr wpływów z wizyt, korekt przy zwrotach dla pacjentów oraz operacji testowych.
+            </p>
+        </div>
+    </div>
+
+    <div class="completed-visits-toolbar">
+        <div class="completed-visits-toolbar-left" id="tx-pagination-prev">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_prev_page_button(tx_pagination, 'admin.therapist_profile', pagination_params) }}
+            {% endif %}
+        </div>
+
+        <form id="tx-search-form"
+              class="completed-visits-search-form"
+              method="GET"
+              action="{{ tx_base_url }}"
+              data-search-url="{{ tx_search_url }}"
+              data-suggestions-url="{{ tx_suggestions_url }}"
+              data-base-url="{{ tx_base_url }}"
+              autocomplete="off">
+            <div class="search-autocomplete-wrapper">
+                <input type="text"
+                       id="tx-search-input"
+                       name="q"
+                       class="form-control completed-visits-search-input"
+                       value="{{ search_q }}"
+                       placeholder="Szukaj: rodzaj operacji, opis, dzień, miesiąc, kwota..."
+                       aria-label="Szukaj w historii transakcji">
+                <div id="tx-suggestions-dropdown"
+                     class="search-suggestions-dropdown"
+                     role="listbox"
+                     hidden></div>
+            </div>
+            <button type="submit" class="btn-secondary completed-visits-search-btn">
+                Szukaj
+            </button>
+        </form>
+
+        <div class="completed-visits-toolbar-right" id="tx-pagination-next">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_next_page_button(tx_pagination, 'admin.therapist_profile', pagination_params) }}
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="tx-results-container">
+        {% include "therapist/transaction_history_results.html" %}
+    </div>
 </section>
 
 <script>
@@ -365,39 +301,262 @@ document.addEventListener("DOMContentLoaded", function () {
         editBtn.hidden = false;
     }
 
-    specsForm.addEventListener("submit", function (event) {
-        confirmCancelInput.value = "0";
+    if (specsForm && editBtn && cancelBtn) {
+        specsForm.addEventListener("submit", function (event) {
+            confirmCancelInput.value = "0";
 
-        const removedBookedSpecs = [];
-        let totalVisitsToCancel = 0;
+            const removedBookedSpecs = [];
+            let totalVisitsToCancel = 0;
 
-        checkboxes.forEach(cb => {
-            const wasAssigned = cb.dataset.initialChecked === "1";
-            const isNowChecked = cb.checked;
-            const upcomingVisits = parseInt(cb.dataset.upcomingVisits || "0", 10);
+            checkboxes.forEach(cb => {
+                const wasAssigned = cb.dataset.initialChecked === "1";
+                const isNowChecked = cb.checked;
+                const upcomingVisits = parseInt(cb.dataset.upcomingVisits || "0", 10);
 
-            if (wasAssigned && !isNowChecked && upcomingVisits > 0) {
-                removedBookedSpecs.push(cb.dataset.specName);
-                totalVisitsToCancel += upcomingVisits;
+                if (wasAssigned && !isNowChecked && upcomingVisits > 0) {
+                    removedBookedSpecs.push(cb.dataset.specName);
+                    totalVisitsToCancel += upcomingVisits;
+                }
+            });
+
+            if (removedBookedSpecs.length > 0) {
+                const specListText = removedBookedSpecs.join(", ");
+                const confirmMessage =
+                    `Czy jesteś pewny usunięcia u terapeuty specjalizacji: ${specListText}, do których zapisali się już pacjenci?\n\n` +
+                    `Potwierdzenie skutkować będzie odwołaniem: ${totalVisitsToCancel} wizyt.`;
+
+                if (!window.confirm(confirmMessage)) {
+                    event.preventDefault();
+                    return;
+                }
+                confirmCancelInput.value = "1";
             }
         });
 
-        if (removedBookedSpecs.length > 0) {
-            const specListText = removedBookedSpecs.join(", ");
-            const confirmMessage =
-                `Czy jesteś pewny usunięcia u terapeuty specjalizacji: ${specListText}, do których zapisali się już pacjenci?\n\n` +
-                `Potwierdzenie skutkować będzie odwołaniem: ${totalVisitsToCancel} wizyt.`;
+        editBtn.addEventListener("click", enterSpecsEditMode);
+        cancelBtn.addEventListener("click", exitSpecsEditMode);
+    }
 
-            if (!window.confirm(confirmMessage)) {
-                event.preventDefault();
+    const txSection = document.getElementById("transaction-history-section");
+    const txForm = document.getElementById("tx-search-form");
+    const txInput = document.getElementById("tx-search-input");
+    const txDropdown = document.getElementById("tx-suggestions-dropdown");
+    const txPrevSlot = document.getElementById("tx-pagination-prev");
+    const txNextSlot = document.getElementById("tx-pagination-next");
+    const txResultsContainer = document.getElementById("tx-results-container");
+
+    if (txForm && txInput && txDropdown && txResultsContainer) {
+        const searchUrl = txForm.dataset.searchUrl;
+        const suggestionsUrl = txForm.dataset.suggestionsUrl;
+        const baseUrl = txForm.dataset.baseUrl;
+
+        let searchTimer = null;
+        let suggestTimer = null;
+        let activeIndex = -1;
+        let currentSuggestions = [];
+        let searchController = null;
+
+        function updateBrowserUrl(q, page) {
+            const url = new URL(baseUrl, window.location.origin);
+            if (q) url.searchParams.set("q", q);
+            if (page && Number(page) > 1) url.searchParams.set("page", String(page));
+            window.history.replaceState({}, "", url.toString());
+        }
+
+        function syncTopPagination(data) {
+            const bottomNav = txResultsContainer.querySelector(".table-pagination-nav");
+
+            if (txPrevSlot) {
+                if (typeof data.prev_html === "string") {
+                    txPrevSlot.innerHTML = data.prev_html;
+                } else if (bottomNav && bottomNav.firstElementChild) {
+                    txPrevSlot.innerHTML = bottomNav.firstElementChild.outerHTML;
+                } else {
+                    txPrevSlot.innerHTML = "";
+                }
+            }
+
+            if (txNextSlot) {
+                if (typeof data.next_html === "string") {
+                    txNextSlot.innerHTML = data.next_html;
+                } else if (bottomNav && bottomNav.lastElementChild) {
+                    txNextSlot.innerHTML = bottomNav.lastElementChild.outerHTML;
+                } else {
+                    txNextSlot.innerHTML = "";
+                }
+            }
+        }
+
+        function hideDropdown() {
+            txDropdown.hidden = true;
+            txDropdown.innerHTML = "";
+            activeIndex = -1;
+            currentSuggestions = [];
+        }
+
+        function renderSuggestions(items) {
+            currentSuggestions = items || [];
+            activeIndex = -1;
+
+            if (!currentSuggestions.length) {
+                hideDropdown();
                 return;
             }
-            confirmCancelInput.value = "1";
-        }
-    });
 
-    editBtn.addEventListener("click", enterSpecsEditMode);
-    cancelBtn.addEventListener("click", exitSpecsEditMode);
+            txDropdown.innerHTML = "";
+            currentSuggestions.forEach((item, idx) => {
+                const btn = document.createElement("button");
+                btn.type = "button";
+                btn.className = "search-suggestion-item";
+                btn.dataset.index = String(idx);
+
+                const valSpan = document.createElement("span");
+                valSpan.textContent = item.value;
+
+                const catSpan = document.createElement("span");
+                catSpan.className = "search-suggestion-category";
+                catSpan.textContent = item.category;
+
+                btn.appendChild(valSpan);
+                btn.appendChild(catSpan);
+
+                btn.addEventListener("mouseenter", () => highlightSuggestion(idx));
+                btn.addEventListener("mousedown", (e) => {
+                    e.preventDefault();
+                    applySuggestion(item.value);
+                });
+
+                txDropdown.appendChild(btn);
+            });
+
+            txDropdown.hidden = false;
+        }
+
+        function highlightSuggestion(idx) {
+            activeIndex = idx;
+            const buttons = txDropdown.querySelectorAll(".search-suggestion-item");
+            buttons.forEach((b, i) => {
+                b.classList.toggle("is-active", i === idx);
+            });
+        }
+
+        function applySuggestion(value) {
+            txInput.value = value;
+            hideDropdown();
+            fetchResults(value, 1);
+        }
+
+        async function fetchSuggestions(query) {
+            try {
+                const url = new URL(suggestionsUrl, window.location.origin);
+                if (query) url.searchParams.set("q", query);
+                const resp = await fetch(url.toString(), {
+                    headers: { "X-Requested-With": "XMLHttpRequest" },
+                });
+                if (!resp.ok) return;
+                const data = await resp.json();
+                if (document.activeElement === txInput) {
+                    renderSuggestions(data.suggestions || []);
+                }
+            } catch (_) {
+                /* Ignoruj przerwane żądania */
+            }
+        }
+
+        async function fetchResults(query, page = 1, scrollIntoView = false) {
+            if (searchController) searchController.abort();
+            searchController = new AbortController();
+
+            try {
+                const url = new URL(searchUrl, window.location.origin);
+                if (query) url.searchParams.set("q", query);
+                if (page && Number(page) > 1) url.searchParams.set("page", String(page));
+
+                const resp = await fetch(url.toString(), {
+                    signal: searchController.signal,
+                    headers: { "X-Requested-With": "XMLHttpRequest" },
+                });
+                if (!resp.ok) return;
+
+                const data = await resp.json();
+                if (typeof data.results_html === "string") {
+                    txResultsContainer.innerHTML = data.results_html;
+                    syncTopPagination(data);
+                    updateBrowserUrl(query, data.page || page);
+                    if (scrollIntoView && txSection) {
+                        txSection.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                    }
+                }
+            } catch (err) {
+                if (err.name !== "AbortError") {
+                    console.error("Błąd filtrowania historii transakcji:", err);
+                }
+            }
+        }
+
+        txInput.addEventListener("focus", () => {
+            fetchSuggestions(txInput.value.trim());
+        });
+
+        txInput.addEventListener("input", () => {
+            const q = txInput.value.trim();
+
+            clearTimeout(suggestTimer);
+            suggestTimer = setTimeout(() => fetchSuggestions(q), 140);
+
+            clearTimeout(searchTimer);
+            searchTimer = setTimeout(() => fetchResults(q, 1), 220);
+        });
+
+        txInput.addEventListener("keydown", (e) => {
+            if (txDropdown.hidden || !currentSuggestions.length) {
+                if (e.key === "Escape") hideDropdown();
+                return;
+            }
+
+            if (e.key === "ArrowDown") {
+                e.preventDefault();
+                const next = (activeIndex + 1) % currentSuggestions.length;
+                highlightSuggestion(next);
+            } else if (e.key === "ArrowUp") {
+                e.preventDefault();
+                const prev = (activeIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
+                highlightSuggestion(prev);
+            } else if (e.key === "Enter" && activeIndex >= 0) {
+                e.preventDefault();
+                applySuggestion(currentSuggestions[activeIndex].value);
+            } else if (e.key === "Escape") {
+                hideDropdown();
+            }
+        });
+
+        txForm.addEventListener("submit", (e) => {
+            e.preventDefault();
+            hideDropdown();
+            fetchResults(txInput.value.trim(), 1);
+        });
+
+        if (txSection) {
+            txSection.addEventListener("click", (e) => {
+                const link = e.target.closest("a[href]");
+                if (!link) return;
+
+                const targetUrl = new URL(link.href, window.location.origin);
+                const pageParam = targetUrl.searchParams.get("page");
+                if (pageParam) {
+                    e.preventDefault();
+                    const qParam = targetUrl.searchParams.get("q") || txInput.value.trim();
+                    fetchResults(qParam, Number(pageParam), true);
+                }
+            });
+        }
+
+        document.addEventListener("click", (e) => {
+            if (!txForm.contains(e.target)) {
+                hideDropdown();
+            }
+        });
+    }
 });
 </script>
 {% endblock %}
