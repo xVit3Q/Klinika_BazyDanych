@@ -1,0 +1,80 @@
+{% from "table_pagination.html" import render_table_pagination %}
+
+{% set is_admin_view = is_admin_preview | default(false) %}
+{% set search_q = completed_search_query | default('') %}
+{% set pagination_endpoint = 'admin.therapist_details' if is_admin_view else 'therapist.dashboard' %}
+{% set pagination_params = {
+    'therapist_id': therapist.therapist_id,
+    'tab': 'completed',
+    'q': search_q if search_q else None
+} if is_admin_view else {
+    'tab': 'completed',
+    'q': search_q if search_q else None
+} %}
+
+{% if completed_visits %}
+    <table class="data-table completed-visits-table">
+        <thead>
+            <tr>
+                <th class="col-date">Data</th>
+                <th class="col-time">Godzina</th>
+                <th class="col-patient">Pacjent</th>
+                <th class="col-spec">Specjalizacja</th>
+                <th class="col-amount">Kwota</th>
+                <th class="col-status">Status rozliczenia</th>
+                <th class="col-action">Akcja</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for visit in completed_visits %}
+                {% set settle_action = url_for('admin.settle_therapist_onsite_route', therapist_id=therapist.therapist_id, reservation_id=visit.reservation_id) if is_admin_view else url_for('therapist.settle_onsite_route', reservation_id=visit.reservation_id) %}
+                <tr>
+                    <td class="nowrap-cell"><strong>{{ visit.day_label }}</strong></td>
+                    <td class="nowrap-cell">{{ visit.time_label }}</td>
+                    <td>{{ visit.patient_name }}</td>
+                    <td>{{ visit.specialization_name }}</td>
+                    <td class="nowrap-cell"><strong>{{ visit.price_formatted }}</strong></td>
+                    <td class="nowrap-cell">
+                        <span class="badge badge-{{ visit.payment_badge }} badge-inline">
+                            {{ visit.payment_status_label }}
+                        </span>
+                    </td>
+                    <td class="nowrap-cell">
+                        {% if visit.can_settle_on_site %}
+                            <form method="POST"
+                                  action="{{ settle_action }}"
+                                  data-confirm="Potwierdzić przyjęcie płatności na miejscu ({{ visit.price_formatted }}) od pacjenta {{ visit.patient_name }}?"
+                                  onsubmit="return confirm(this.dataset.confirm);">
+                                {% if search_q %}
+                                    <input type="hidden" name="q" value="{{ search_q }}">
+                                {% endif %}
+                                {% if completed_pagination %}
+                                    <input type="hidden" name="page" value="{{ completed_pagination.page }}">
+                                {% endif %}
+                                <button type="submit" class="btn-primary btn-sm btn-auto-width">
+                                    Potwierdź wpłatę
+                                </button>
+                            </form>
+                        {% else %}
+                            <span class="text-muted">Rozliczono</span>
+                        {% endif %}
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if completed_pagination and completed_pagination.total_items > 0 %}
+        <div class="table-pagination-footer">
+            {{ render_table_pagination(completed_pagination, pagination_endpoint, pagination_params, show_page_info=True) }}
+        </div>
+    {% endif %}
+{% else %}
+    {% if search_q %}
+        <p class="text-muted">
+            Brak zakończonych wizyt spełniających kryterium „<strong>{{ search_q }}</strong>”.
+        </p>
+    {% else %}
+        <p class="text-muted">Brak zakończonych wizyt do wyświetlenia.</p>
+    {% endif %}
+{% endif %}

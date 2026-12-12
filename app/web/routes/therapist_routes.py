@@ -6,7 +6,17 @@ import os
 import re
 from typing import Any
 
-from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    get_template_attribute,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    url_for,
+)
 from flask_login import current_user, login_required
 from sqlalchemy import and_, extract, false, or_
 from sqlalchemy.exc import SQLAlchemyError
@@ -25,6 +35,7 @@ from app.database.models import (
     User,
 )
 from app.web import role_required
+from app.web.forms.admin_forms import ManageScheduleForm
 from app.web.services.booking_service import (
     build_patient_booking_calendar,
     reschedule_confirmed_reservation,
@@ -33,7 +44,6 @@ from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 from app.web.services.notification_service import create_notification
 from app.web.services.pagination_service import PaginationResult, paginate_select
 from app.web.services.payment_service import refund_reservation_if_paid
-from app.web.forms.admin_forms import ManageScheduleForm
 from app.web.services.schedule_service import (
     POLISH_MONTHS,
     POLISH_WEEKDAYS,
@@ -295,7 +305,6 @@ def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
 
     conditions: list[Any] = []
     for raw_token in clean_query.split():
-        # 1. Pełna data: DD.MM.RRRR (np. 01.01.2003)
         m_full = _DATE_FULL_RE.match(raw_token)
         if m_full:
             day_num, month_num, year_num = map(int, m_full.groups())
@@ -313,7 +322,6 @@ def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
                 conditions.append(false())
             continue
 
-        # 2. Miesiąc i rok: MM.RRRR (np. 12.2026)
         m_my = _DATE_MONTH_YEAR_RE.match(raw_token)
         if m_my:
             month_num, year_num = map(int, m_my.groups())
@@ -333,7 +341,6 @@ def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
                 conditions.append(false())
             continue
 
-        # 3. Dzień i miesiąc: DD.MM (np. 10.12)
         m_dm = _DATE_DAY_MONTH_RE.match(raw_token)
         if m_dm:
             day_num, month_num = map(int, m_dm.groups())
@@ -348,7 +355,6 @@ def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
                 conditions.append(false())
             continue
 
-        # 4. Sama liczba całkowita: 1..31 -> dzień, >= 2000 -> rok
         if raw_token.isdigit():
             num_val = int(raw_token)
             if 1 <= num_val <= 31:
@@ -366,15 +372,12 @@ def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
                 conditions.append(false())
             continue
 
-        # 5. Pełna nazwa miesiąca (np. "marzec", "MARZEC", "marca", "październik")
         normalized_token = _normalize_search_token(raw_token)
         if normalized_token in _POLISH_MONTH_NAMES:
             month_num = _POLISH_MONTH_NAMES[normalized_token]
             conditions.append(extract("month", Reservation.start_at) == month_num)
             continue
 
-        # 6. Niewrażliwe na wielkość liter wyszukiwanie od początku słowa:
-        #    imię pacjenta, nazwisko pacjenta lub nazwa specjalizacji
         token_clauses: list[Any] = []
         for escaped_term in _case_insensitive_like_variants(raw_token):
             prefix_pattern = f"{escaped_term}%"
@@ -410,7 +413,6 @@ def _get_completed_visits_suggestions(
     """
     Zwraca maksymalnie 3 podpowiedzi wyszukiwania dla tabeli zakończonych wizyt
     danego terapeuty (współdzielone przez widok terapeuty oraz podgląd administratora).
-    Dopasowanie jest całkowicie niewrażliwe na wielkość liter.
     """
     now = datetime.now()
     clean_query = (raw_query or "").strip()
@@ -427,7 +429,6 @@ def _get_completed_visits_suggestions(
         seen_values.add(key)
         suggestions.append({"value": clean_val, "category": category})
 
-    # Przypadek 1: Puste pole (po kliknięciu search bara) -> kontekstowe podpowiedzi terapeuty
     if not clean_query:
         spec_names = list(
             db.session.scalars(
@@ -476,7 +477,6 @@ def _get_completed_visits_suggestions(
 
         return suggestions[:limit]
 
-    # Przypadek 2: Użytkownik wpisuje frazę -> niewrażliwe na wielkość liter uzupełnianie
     tokens = clean_query.split()
     prefix_tokens = tokens[:-1]
     prefix_str = " ".join(prefix_tokens).strip()
@@ -486,7 +486,6 @@ def _get_completed_visits_suggestions(
     def _compose_value(completed_token: str) -> str:
         return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
 
-    # 2a. Specjalizacje terapeuty pasujące od początku słowa (bez rozróżniania wielkości liter)
     therapist_specs = list(
         db.session.scalars(
             db.select(Specialization.name)
@@ -510,7 +509,6 @@ def _get_completed_visits_suggestions(
         if len(suggestions) >= limit:
             break
 
-    # 2b. Pacjenci z zakończonymi wizytami u tego terapeuty (imię lub nazwisko, case-insensitive)
     if len(suggestions) < limit:
         therapist_patients = db.session.execute(
             db.select(User.first_name, User.last_name)
@@ -534,14 +532,12 @@ def _get_completed_visits_suggestions(
         for first_name, last_name in therapist_patients:
             full_name = f"{first_name} {last_name}"
             if len(tokens) > 1 and all(_matches_word_prefix_ci(full_name, t.lower()) for t in tokens):
-                # Np. użytkownik wpisał "maria w" -> podpowiadamy pełne "Maria Wiśniewska"
                 _add_suggestion(full_name, "Pacjent")
             elif _matches_word_prefix_ci(full_name, active_lower):
                 _add_suggestion(_compose_value(full_name), "Pacjent")
             if len(suggestions) >= limit:
                 break
 
-    # 2c. Nazwy miesięcy po polsku pasujące od początku (bez rozróżniania wielkości liter)
     if len(suggestions) < limit and not active_token.isdigit():
         norm_active = _normalize_search_token(active_token)
         for display_month, ascii_month in _POLISH_MONTH_NOMINATIVE:
@@ -561,10 +557,7 @@ def _build_completed_visits(
     page: int = 1,
     per_page: int | None = None,
 ) -> tuple[list[dict], PaginationResult]:
-    """
-    Pobiera pojedynczą stronę zakończonych wizyt terapeuty wraz ze statusem płatności
-    na miejscu, z filtrowaniem po stronie bazy danych oraz bez problemu N+1 queries.
-    """
+    """Pobiera pojedynczą stronę zakończonych wizyt terapeuty z filtrowaniem po stronie SQL."""
     now = datetime.now()
     search_filters = _build_completed_visits_search_filters(search_query)
 
@@ -650,6 +643,62 @@ def _build_completed_visits(
         )
 
     return completed, pagination
+
+
+def _render_completed_visits_ajax_payload(
+    therapist: Therapist,
+    search_query: str,
+    page: int,
+    is_admin_preview: bool = False,
+) -> dict[str, Any]:
+    """
+    Renderuje fragmenty HTML tabeli zakończonych wizyt oraz przycisków paginacji
+    dla dynamicznego wyszukiwania (współdzielone przez panel terapeuty i admina).
+    """
+    completed_visits, completed_pagination = _build_completed_visits(
+        therapist_id=therapist.therapist_id,
+        search_query=search_query,
+        page=page,
+    )
+
+    if is_admin_preview:
+        pagination_endpoint = "admin.therapist_details"
+        pagination_params = {
+            "therapist_id": therapist.therapist_id,
+            "tab": "completed",
+            "q": search_query if search_query else None,
+        }
+    else:
+        pagination_endpoint = "therapist.dashboard"
+        pagination_params = {
+            "tab": "completed",
+            "q": search_query if search_query else None,
+        }
+
+    prev_html = ""
+    next_html = ""
+    if completed_pagination and completed_pagination.total_items > 0:
+        render_prev = get_template_attribute("table_pagination.html", "render_prev_page_button")
+        render_next = get_template_attribute("table_pagination.html", "render_next_page_button")
+        prev_html = str(render_prev(completed_pagination, pagination_endpoint, pagination_params))
+        next_html = str(render_next(completed_pagination, pagination_endpoint, pagination_params))
+
+    results_html = render_template(
+        "therapist/completed_visits_results.html",
+        therapist=therapist,
+        completed_visits=completed_visits,
+        completed_pagination=completed_pagination,
+        completed_search_query=search_query,
+        is_admin_preview=is_admin_preview,
+    )
+
+    return {
+        "prev_html": prev_html,
+        "next_html": next_html,
+        "results_html": results_html,
+        "page": completed_pagination.page if completed_pagination else 1,
+        "total_items": completed_pagination.total_items if completed_pagination else 0,
+    }
 
 
 def _build_therapist_schedule_calendar(
@@ -954,6 +1003,27 @@ def completed_visits_suggestions():
         limit=3,
     )
     return jsonify({"suggestions": suggestions})
+
+
+@therapist_bp.route("/completed-visits/search", methods=["GET"])
+@login_required
+@role_required("therapist")
+def completed_visits_search():
+    """Dynamicznie zwraca przefiltrowaną tabelę zakończonych wizyt oraz paginację (AJAX)."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return jsonify({"error": "Brak profilu terapeuty."}), 404
+
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_completed_visits_ajax_payload(
+        therapist=therapist,
+        search_query=q,
+        page=page,
+        is_admin_preview=False,
+    )
+    return jsonify(payload)
 
 
 # ==============================================================================

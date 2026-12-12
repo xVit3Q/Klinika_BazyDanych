@@ -1,5 +1,5 @@
 {% extends "base.html" %}
-{% from "table_pagination.html" import render_table_pagination, render_prev_page_button, render_next_page_button %}
+{% from "table_pagination.html" import render_prev_page_button, render_next_page_button %}
 
 {% set is_admin_view = is_admin_preview | default(false) %}
 
@@ -38,14 +38,6 @@
         {{ url_for('admin.reschedule_therapist_reservation_route', therapist_id=therapist.therapist_id, reservation_id=reservation_id) }}
     {%- else -%}
         {{ url_for('therapist.reschedule_reservation_route', reservation_id=reservation_id) }}
-    {%- endif -%}
-{%- endmacro %}
-
-{% macro settle_onsite_url(reservation_id) -%}
-    {%- if is_admin_view -%}
-        {{ url_for('admin.settle_therapist_onsite_route', therapist_id=therapist.therapist_id, reservation_id=reservation_id) }}
-    {%- else -%}
-        {{ url_for('therapist.settle_onsite_route', reservation_id=reservation_id) }}
     {%- endif -%}
 {%- endmacro %}
 
@@ -189,6 +181,7 @@
 {% set search_q = completed_search_query | default('') %}
 {% set pagination_endpoint = 'admin.therapist_details' if is_admin_view else 'therapist.dashboard' %}
 {% set suggestions_endpoint = url_for('admin.therapist_completed_visits_suggestions', therapist_id=therapist.therapist_id) if is_admin_view else url_for('therapist.completed_visits_suggestions') %}
+{% set search_endpoint = url_for('admin.therapist_completed_visits_search', therapist_id=therapist.therapist_id) if is_admin_view else url_for('therapist.completed_visits_search') %}
 {% set pagination_params = {
     'therapist_id': therapist.therapist_id,
     'tab': 'completed',
@@ -205,7 +198,7 @@
     </p>
 
     <div class="completed-visits-toolbar">
-        <div class="completed-visits-toolbar-left">
+        <div id="completed-visits-prev-slot" class="completed-visits-toolbar-left">
             {% if completed_pagination and completed_pagination.total_items > 0 %}
                 {{ render_prev_page_button(completed_pagination, pagination_endpoint, pagination_params) }}
             {% endif %}
@@ -225,6 +218,7 @@
                        name="q"
                        value="{{ search_q }}"
                        data-suggestions-url="{{ suggestions_endpoint }}"
+                       data-search-url="{{ search_endpoint }}"
                        placeholder="Szukaj: imię lub nazwisko pacjenta, specjalizacja, dzień (15), miesiąc (marzec), rok (2026) lub data (01.01.2003)..."
                        aria-label="Filtruj zakończone wizyty"
                        aria-autocomplete="list"
@@ -240,87 +234,18 @@
             <button type="submit" class="btn-secondary btn-sm completed-visits-search-btn">
                 Szukaj
             </button>
-
-            {% if search_q %}
-                <a href="{{ panel_url(tab='completed') }}"
-                   class="btn-secondary btn-sm completed-visits-clear-btn">
-                    Wyczyść
-                </a>
-            {% endif %}
         </form>
 
-        <div class="completed-visits-toolbar-right">
+        <div id="completed-visits-next-slot" class="completed-visits-toolbar-right">
             {% if completed_pagination and completed_pagination.total_items > 0 %}
                 {{ render_next_page_button(completed_pagination, pagination_endpoint, pagination_params) }}
             {% endif %}
         </div>
     </div>
 
-    {% if completed_visits %}
-        <table class="data-table completed-visits-table">
-            <thead>
-                <tr>
-                    <th class="col-date">Data</th>
-                    <th class="col-time">Godzina</th>
-                    <th class="col-patient">Pacjent</th>
-                    <th class="col-spec">Specjalizacja</th>
-                    <th class="col-amount">Kwota</th>
-                    <th class="col-status">Status rozliczenia</th>
-                    <th class="col-action">Akcja</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for visit in completed_visits %}
-                    <tr>
-                        <td class="nowrap-cell"><strong>{{ visit.day_label }}</strong></td>
-                        <td class="nowrap-cell">{{ visit.time_label }}</td>
-                        <td>{{ visit.patient_name }}</td>
-                        <td>{{ visit.specialization_name }}</td>
-                        <td class="nowrap-cell"><strong>{{ visit.price_formatted }}</strong></td>
-                        <td class="nowrap-cell">
-                            <span class="badge badge-{{ visit.payment_badge }} badge-inline">
-                                {{ visit.payment_status_label }}
-                            </span>
-                        </td>
-                        <td class="nowrap-cell">
-                            {% if visit.can_settle_on_site %}
-                                <form method="POST"
-                                      action="{{ settle_onsite_url(visit.reservation_id) }}"
-                                      data-confirm="Potwierdzić przyjęcie płatności na miejscu ({{ visit.price_formatted }}) od pacjenta {{ visit.patient_name }}?"
-                                      onsubmit="return confirm(this.dataset.confirm);">
-                                    {% if search_q %}
-                                        <input type="hidden" name="q" value="{{ search_q }}">
-                                    {% endif %}
-                                    {% if completed_pagination %}
-                                        <input type="hidden" name="page" value="{{ completed_pagination.page }}">
-                                    {% endif %}
-                                    <button type="submit" class="btn-primary btn-sm btn-auto-width">
-                                        Potwierdź wpłatę
-                                    </button>
-                                </form>
-                            {% else %}
-                                <span class="text-muted">Rozliczono</span>
-                            {% endif %}
-                        </td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-
-        {% if completed_pagination and completed_pagination.total_items > 0 %}
-            <div class="table-pagination-footer">
-                {{ render_table_pagination(completed_pagination, pagination_endpoint, pagination_params, show_page_info=True) }}
-            </div>
-        {% endif %}
-    {% else %}
-        {% if search_q %}
-            <p class="text-muted">
-                Brak zakończonych wizyt spełniających kryterium „<strong>{{ search_q }}</strong>”.
-            </p>
-        {% else %}
-            <p class="text-muted">Brak zakończonych wizyt do wyświetlenia.</p>
-        {% endif %}
-    {% endif %}
+    <div id="completed-visits-results">
+        {% include "therapist/completed_visits_results.html" %}
+    </div>
 </section>
 
 <script>
@@ -328,13 +253,20 @@
     const form = document.getElementById("completed-visits-filter-form");
     const input = document.getElementById("completed-visits-search-input");
     const dropdown = document.getElementById("completed-visits-suggestions");
-    if (!form || !input || !dropdown) return;
+    const resultsContainer = document.getElementById("completed-visits-results");
+    const prevSlot = document.getElementById("completed-visits-prev-slot");
+    const nextSlot = document.getElementById("completed-visits-next-slot");
+    if (!form || !input || !dropdown || !resultsContainer) return;
 
     const suggestionsUrl = input.dataset.suggestionsUrl || "";
+    const searchUrl = input.dataset.searchUrl || "";
     let currentSuggestions = [];
     let highlightedIndex = -1;
-    let fetchController = null;
+    let suggestController = null;
+    let searchController = null;
     let suggestTimer = null;
+    let searchTimer = null;
+    let lastSearchedKey = `${input.value.trim()}::1`;
 
     function hideDropdown() {
         dropdown.hidden = true;
@@ -344,11 +276,62 @@
         input.setAttribute("aria-expanded", "false");
     }
 
+    function syncUrlParams(queryText, pageNum) {
+        const currentUrl = new URL(window.location.href);
+        currentUrl.searchParams.set("tab", "completed");
+        if (queryText) {
+            currentUrl.searchParams.set("q", queryText);
+        } else {
+            currentUrl.searchParams.delete("q");
+        }
+        if (pageNum && pageNum > 1) {
+            currentUrl.searchParams.set("page", String(pageNum));
+        } else {
+            currentUrl.searchParams.delete("page");
+        }
+        window.history.replaceState(null, "", currentUrl.toString());
+    }
+
+    async function runLiveSearch(rawQuery, pageNum = 1, force = false) {
+        if (!searchUrl) return;
+        const cleanQuery = (rawQuery || "").trim();
+        const requestKey = `${cleanQuery}::${pageNum}`;
+        if (!force && requestKey === lastSearchedKey) {
+            return;
+        }
+        lastSearchedKey = requestKey;
+
+        if (searchController) {
+            searchController.abort();
+        }
+        searchController = new AbortController();
+
+        try {
+            const url = `${searchUrl}?q=${encodeURIComponent(cleanQuery)}&page=${encodeURIComponent(pageNum)}`;
+            const resp = await fetch(url, {
+                signal: searchController.signal,
+                headers: { "Accept": "application/json" }
+            });
+            if (!resp.ok) return;
+
+            const data = await resp.json();
+            resultsContainer.innerHTML = data.results_html || "";
+            if (prevSlot) prevSlot.innerHTML = data.prev_html || "";
+            if (nextSlot) nextSlot.innerHTML = data.next_html || "";
+            syncUrlParams(cleanQuery, data.page || 1);
+        } catch (err) {
+            if (err.name !== "AbortError") {
+                lastSearchedKey = "";
+            }
+        }
+    }
+
     function applySuggestion(value) {
         clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
         input.value = value;
         hideDropdown();
-        form.submit();
+        runLiveSearch(value, 1, true);
     }
 
     function updateHighlight() {
@@ -400,15 +383,15 @@
 
     async function loadSuggestions(queryText) {
         if (!suggestionsUrl) return;
-        if (fetchController) {
-            fetchController.abort();
+        if (suggestController) {
+            suggestController.abort();
         }
-        fetchController = new AbortController();
+        suggestController = new AbortController();
 
         try {
             const url = `${suggestionsUrl}?q=${encodeURIComponent(queryText)}`;
             const resp = await fetch(url, {
-                signal: fetchController.signal,
+                signal: suggestController.signal,
                 headers: { "Accept": "application/json" }
             });
             if (!resp.ok) {
@@ -436,10 +419,26 @@
 
     input.addEventListener("input", function () {
         clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
+
         const val = input.value;
+        const isCleared = val.trim() === "";
+
         suggestTimer = setTimeout(function () {
             loadSuggestions(val);
-        }, 120);
+        }, isCleared ? 0 : 120);
+
+        searchTimer = setTimeout(function () {
+            runLiveSearch(val, 1);
+        }, isCleared ? 0 : 180);
+    });
+
+    form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
+        hideDropdown();
+        runLiveSearch(input.value, 1, true);
     });
 
     input.addEventListener("keydown", function (e) {
@@ -472,6 +471,19 @@
         if (!form.contains(e.target)) {
             hideDropdown();
         }
+    });
+
+    [prevSlot, nextSlot, resultsContainer].forEach((container) => {
+        if (!container) return;
+        container.addEventListener("click", function (e) {
+            const pageLink = e.target.closest("a.table-pagination-btn");
+            if (!pageLink) return;
+            e.preventDefault();
+            const targetUrl = new URL(pageLink.href);
+            const targetPage = parseInt(targetUrl.searchParams.get("page") || "1", 10) || 1;
+            hideDropdown();
+            runLiveSearch(input.value, targetPage, true);
+        });
     });
 })();
 </script>

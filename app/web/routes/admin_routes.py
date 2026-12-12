@@ -15,6 +15,7 @@ from app.database.models import (
     Reservation,
     Schedule,
     Specialization,
+    Therapist,
     TherapistSpecialization,
 )
 from app.web import role_required
@@ -27,6 +28,11 @@ from app.web.forms.admin_forms import (
 from app.web.routes.therapist_routes import (
     _build_completed_visits,
     _get_completed_visits_suggestions,
+    _render_completed_visits_ajax_payload,
+)
+from app.web.services.booking_service import (
+    build_patient_booking_calendar,
+    reschedule_confirmed_reservation,
 )
 from app.web.services.payment_service import (
     adjust_wallet_balance_for_testing,
@@ -36,6 +42,7 @@ from app.web.services.payment_service import (
     settle_on_site_payment,
 )
 from app.web.services.schedule_service import (
+    POLISH_WEEKDAYS,
     build_therapist_dashboard_context,
     build_therapist_month_calendar,
     cancel_single_reservation,
@@ -55,6 +62,11 @@ from app.web.services.staff_service import (
     reactivate_therapist,
 )
 from app.web.services.system_service import get_system_diagnostics
+
+try:
+    from app.clinic_settings import CALENDAR_UI_TABLE
+except ImportError:
+    CALENDAR_UI_TABLE = {}
 
 admin_bp = Blueprint("admin", __name__, url_prefix="/admin")
 
@@ -187,10 +199,7 @@ def manage_staff():
 @login_required
 @role_required("admin")
 def therapist_details(therapist_id: int):
-    """
-    Wyświetla administratorowi dokładny widok panelu wybranego terapeuty
-    (identyczny z widokiem po zalogowaniu na konto terapeuty) wraz z dostępem do podglądu profilu.
-    """
+    """Wyświetla administratorowi dokładny widok panelu wybranego terapeuty."""
     therapist = get_therapist_by_id(therapist_id)
     if therapist is None:
         flash("Nie znaleziono aktywnego terapeuty.", "warning")
@@ -235,6 +244,27 @@ def therapist_completed_visits_suggestions(therapist_id: int):
         limit=3,
     )
     return jsonify({"suggestions": suggestions})
+
+
+@admin_bp.route("/staff/<int:therapist_id>/completed-visits/search", methods=["GET"])
+@login_required
+@role_required("admin")
+def therapist_completed_visits_search(therapist_id: int):
+    """Dynamicznie zwraca przefiltrowaną tabelę zakończonych wizyt w podglądzie admina (AJAX)."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        return jsonify({"error": "Nie znaleziono aktywnego terapeuty."}), 404
+
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_completed_visits_ajax_payload(
+        therapist=therapist,
+        search_query=q,
+        page=page,
+        is_admin_preview=True,
+    )
+    return jsonify(payload)
 
 
 @admin_bp.route("/staff/<int:therapist_id>/profile")
@@ -382,11 +412,7 @@ def delete_therapist_avatar(therapist_id: int):
 @login_required
 @role_required("admin")
 def update_therapist_specializations(therapist_id: int):
-    """
-    Zapisuje nową listę aktywnych specjalizacji przypisanych do terapeuty.
-    Jeśli usunięto specjalizacje, na które zapisani są już pacjenci, wymaga potwierdzenia
-    i automatycznie odwołuje powiązane wizyty (wraz ze zwrotem środków).
-    """
+    """Zapisuje nową listę aktywnych specjalizacji przypisanych do terapeuty."""
     therapist = get_therapist_by_id(therapist_id)
     if therapist is None:
         flash("Nie znaleziono wybranego terapeuty.", "warning")
@@ -459,7 +485,6 @@ def update_therapist_specializations(therapist_id: int):
         return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
 
     try:
-        # 1. Anulowanie potwierdzonych wizyt (z automatycznym zwrotem środków pacjentom)
         cancelled_count = 0
         for res in affected_confirmed_reservations:
             ok, msg = cancel_single_reservation(therapist.therapist_id, res.reservation_id)
@@ -472,14 +497,12 @@ def update_therapist_specializations(therapist_id: int):
                 return redirect(url_for("admin.therapist_profile", therapist_id=therapist_id))
             cancelled_count += 1
 
-        # 2. Wygaszenie tymczasowych blokad PENDING dla usuwanych specjalizacji
         for pending_res in affected_pending_reservations:
             pending_res.status = "CANCELLED"
             pending_res.is_active = False
             pending_res.cancelled_at = now
             pending_res.cancellation_reason = "Specjalizacja została usunięta z profilu terapeuty."
 
-        # 3. Aktualizacja aktywnych specjalizacji terapeuty
         handled_ids: set[int] = set()
         for link in therapist.therapist_specializations:
             if link.specialization_id in valid_selected_ids:
@@ -824,19 +847,6 @@ def reschedule_therapist_calendar_data(therapist_id: int, reservation_id: int):
 @role_required("admin")
 def reschedule_therapist_reservation_route(therapist_id: int, reservation_id: int):
     """Podstrona przełożenia potwierdzonej wizyty pacjenta przez administratora."""
-    from decimal import Decimal
-    from app.database.models import Reservation, Therapist, TherapistSpecialization
-    from app.web.services.booking_service import (
-        build_patient_booking_calendar,
-        reschedule_confirmed_reservation,
-    )
-    from app.web.services.schedule_service import POLISH_WEEKDAYS
-
-    try:
-        from app.clinic_settings import CALENDAR_UI_TABLE
-    except ImportError:
-        CALENDAR_UI_TABLE = {}
-
     therapist = db.session.get(Therapist, therapist_id)
     if therapist is None:
         flash("Nie znaleziono wybranego terapeuty.", "warning")

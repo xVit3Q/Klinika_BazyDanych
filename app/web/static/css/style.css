@@ -2290,16 +2290,6 @@ h1, h2, h3 {
     white-space: nowrap;
 }
 
-.completed-visits-search-form a.completed-visits-clear-btn {
-    width: auto;
-    height: 44px;
-    padding: 0 1.1rem;
-    font-size: 0.95rem;
-    display: inline-flex;
-    align-items: center;
-    white-space: nowrap;
-}
-
 .search-suggestions-dropdown {
     position: absolute;
     top: calc(100% + 4px);
