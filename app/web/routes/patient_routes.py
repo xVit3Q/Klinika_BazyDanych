@@ -1,9 +1,22 @@
 from datetime import date, datetime
 from decimal import Decimal
+import inspect
+import math
 import os
 import re
 
-from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, session, url_for
+from flask import (
+    Blueprint,
+    current_app,
+    flash,
+    get_template_attribute,
+    jsonify,
+    redirect,
+    render_template,
+    request,
+    session,
+    url_for,
+)
 from flask_login import current_user, login_required
 from sqlalchemy.exc import SQLAlchemyError
 from sqlalchemy.orm import joinedload
@@ -24,6 +37,7 @@ from app.database.models import (
     TherapistSpecialization,
 )
 from app.web import role_required
+from app.web.services import pagination_service
 from app.web.services.booking_service import (
     build_patient_booking_calendar,
     cancel_own_pending_reservation,
@@ -52,7 +66,25 @@ patient_bp = Blueprint("patient", __name__, url_prefix="/patient")
 
 PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
 
+_POLISH_MONTHS: tuple[tuple[str, str, str], ...] = (
+    ("01", "Styczeń", "stycznia"),
+    ("02", "Luty", "lutego"),
+    ("03", "Marzec", "marca"),
+    ("04", "Kwiecień", "kwietnia"),
+    ("05", "Maj", "maja"),
+    ("06", "Czerwiec", "czerwca"),
+    ("07", "Lipiec", "lipca"),
+    ("08", "Sierpień", "sierpnia"),
+    ("09", "Wrzesień", "września"),
+    ("10", "Październik", "października"),
+    ("11", "Listopad", "listopada"),
+    ("12", "Grudzień", "grudnia"),
+)
 
+
+# ==============================================================================
+# FUNKCJE POMOCNICZE (KONTEKST PACJENTA, POWIADOMIENIA, FILTROWANIE TRANSAKCJI)
+# ==============================================================================
 def _resolve_patient_for_view() -> Patient | None:
     """
     Zwraca profil zalogowanego pacjenta.
@@ -167,6 +199,270 @@ def _notify_therapist_about_new_booking(patient: Patient, reservation_id: int) -
         db.session.rollback()
 
 
+def _matches_word_prefix_ci(text: str, query_lower: str) -> bool:
+    """Sprawdza bez rozróżniania wielkości liter, czy dowolne słowo w tekście zaczyna się od frazy."""
+    if not text or not query_lower:
+        return False
+    lower_text = text.lower()
+    if lower_text.startswith(query_lower):
+        return True
+    return any(word.startswith(query_lower) for word in lower_text.split())
+
+
+def _extract_tx_date_str(created_at_label: str) -> str:
+    """Wyciąga samą datę DD.MM.YYYY z etykiety 'DD.MM.YYYY HH:MM'."""
+    if not created_at_label:
+        return ""
+    return created_at_label.split()[0].rstrip(",").strip()
+
+
+def _tx_month_names(created_at_label: str) -> tuple[str, str] | None:
+    """Zwraca polską nazwę miesiąca (mianownik, dopełniacz) na podstawie daty DD.MM.YYYY."""
+    date_part = _extract_tx_date_str(created_at_label)
+    parts = date_part.split(".")
+    if len(parts) >= 2:
+        month_code = parts[1].zfill(2)
+        for code, nom, gen in _POLISH_MONTHS:
+            if code == month_code:
+                return nom, gen
+    return None
+
+
+def _paginate_sequence(items: list[dict], page: int, per_page: int | None = None):
+    """Stronicuje listę słowników w sposób zgodny z szablonem table_pagination.html."""
+    paginate_list_fn = getattr(pagination_service, "paginate_list", None)
+    if callable(paginate_list_fn):
+        return paginate_list_fn(items=items, page=page, per_page=per_page)
+
+    if per_page is None:
+        get_per_page_fn = getattr(pagination_service, "get_per_page", None)
+        per_page = (
+            int(get_per_page_fn())
+            if callable(get_per_page_fn)
+            else int(getattr(pagination_service, "DEFAULT_PER_PAGE", 10))
+        )
+
+    per_page = max(1, int(per_page))
+    total_items = len(items)
+    total_pages = max(1, math.ceil(total_items / per_page))
+    safe_page = max(1, min(int(page or 1), total_pages))
+    start_idx = (safe_page - 1) * per_page
+    page_items = items[start_idx : start_idx + per_page]
+
+    pagination_cls = pagination_service.PaginationResult
+    sig_params = inspect.signature(pagination_cls).parameters
+    candidate_kwargs: dict[str, object] = {
+        "items": page_items,
+        "page": safe_page,
+        "per_page": per_page,
+        "total_items": total_items,
+        "total_pages": total_pages,
+        "has_prev": safe_page > 1,
+        "has_next": safe_page < total_pages,
+        "prev_page": safe_page - 1 if safe_page > 1 else None,
+        "next_page": safe_page + 1 if safe_page < total_pages else None,
+    }
+    return pagination_cls(**{k: v for k, v in candidate_kwargs.items() if k in sig_params})
+
+
+def _filter_patient_transactions(transactions: list[dict], search_query: str) -> list[dict]:
+    """Filtruje historię transakcji pacjenta po każdym wpisanym wyrazie."""
+    clean_query = (search_query or "").strip()
+    if not clean_query:
+        return transactions
+
+    tokens = [t.lower() for t in clean_query.split() if t.strip()]
+    filtered: list[dict] = []
+
+    for tx in transactions:
+        created_label = str(tx.get("created_at_label") or "")
+        visit_info = str(tx.get("visit_info") or "")
+        amount_fmt = str(tx.get("amount_formatted") or "")
+        month_pair = _tx_month_names(created_label)
+
+        searchable_blob = " ".join(
+            part
+            for part in (
+                created_label,
+                f"{month_pair[0]} {month_pair[1]}" if month_pair else "",
+                str(tx.get("type_label") or ""),
+                "" if visit_info == "—" else visit_info,
+                str(tx.get("description") or ""),
+                str(tx.get("status_label") or ""),
+                amount_fmt,
+                amount_fmt.replace(".", ","),
+                str(tx.get("balance_after_formatted") or ""),
+            )
+            if part
+        ).lower()
+
+        if all(token in searchable_blob for token in tokens):
+            filtered.append(tx)
+
+    return filtered
+
+
+def _build_patient_transactions_page(
+    patient_id: int,
+    search_query: str = "",
+    page: int = 1,
+    per_page: int | None = None,
+):
+    """Pobiera przefiltrowaną i ostronicowaną historię transakcji pacjenta."""
+    all_transactions = get_patient_wallet_transactions(patient_id)
+    filtered_transactions = _filter_patient_transactions(all_transactions, search_query)
+    pagination = _paginate_sequence(filtered_transactions, page=page, per_page=per_page)
+    return list(pagination.items), pagination
+
+
+def _get_patient_transactions_suggestions(
+    patient_id: int,
+    raw_query: str = "",
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w historii transakcji pacjenta."""
+    transactions = get_patient_wallet_transactions(patient_id)
+    if not transactions:
+        return []
+
+    clean_query = (raw_query or "").strip()
+    suggestions: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+
+    def _add_suggestion(value: str, category: str) -> None:
+        clean_val = (value or "").strip()
+        if not clean_val or clean_val == "—":
+            return
+        key = clean_val.lower()
+        if key in seen_values or len(suggestions) >= limit:
+            return
+        seen_values.add(key)
+        suggestions.append({"value": clean_val, "category": category})
+
+    if not clean_query:
+        for tx in transactions:
+            _add_suggestion(str(tx.get("type_label") or ""), "Rodzaj operacji")
+            if len(suggestions) >= 2:
+                break
+        for tx in transactions:
+            visit_val = str(tx.get("visit_info") or "")
+            if visit_val and visit_val != "—":
+                _add_suggestion(visit_val, "Wizyta")
+            if len(suggestions) >= limit:
+                break
+        if len(suggestions) < limit:
+            for tx in transactions:
+                date_val = _extract_tx_date_str(str(tx.get("created_at_label") or ""))
+                if date_val:
+                    _add_suggestion(date_val, "Data")
+                if len(suggestions) >= limit:
+                    break
+        return suggestions[:limit]
+
+    tokens = clean_query.split()
+    prefix_str = " ".join(tokens[:-1]).strip()
+    active_token = tokens[-1]
+    active_lower = active_token.lower()
+    active_norm_comma = active_lower.replace(",", ".")
+
+    def _compose_value(completed_token: str) -> str:
+        return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
+
+    for tx in transactions:
+        type_val = str(tx.get("type_label") or "")
+        if _matches_word_prefix_ci(type_val, active_lower):
+            _add_suggestion(_compose_value(type_val), "Rodzaj operacji")
+        if len(suggestions) >= limit:
+            break
+
+    if len(suggestions) < limit:
+        for tx in transactions:
+            visit_val = str(tx.get("visit_info") or "")
+            if visit_val and visit_val != "—" and _matches_word_prefix_ci(visit_val, active_lower):
+                _add_suggestion(_compose_value(visit_val), "Wizyta")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit:
+        for tx in transactions:
+            status_val = str(tx.get("status_label") or "")
+            if _matches_word_prefix_ci(status_val, active_lower):
+                _add_suggestion(_compose_value(status_val), "Status")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit:
+        for tx in transactions:
+            created_val = str(tx.get("created_at_label") or "")
+            date_val = _extract_tx_date_str(created_val)
+            if date_val and date_val.lower().startswith(active_lower):
+                _add_suggestion(_compose_value(date_val), "Data")
+            month_pair = _tx_month_names(created_val)
+            if month_pair and (
+                month_pair[0].lower().startswith(active_lower)
+                or month_pair[1].lower().startswith(active_lower)
+            ):
+                _add_suggestion(_compose_value(month_pair[0]), "Miesiąc")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit:
+        for tx in transactions:
+            amount_val = str(tx.get("amount_formatted") or "")
+            stripped_amount = amount_val.lstrip("+-")
+            if amount_val.lower().startswith(active_norm_comma) or stripped_amount.lower().startswith(
+                active_norm_comma
+            ):
+                _add_suggestion(_compose_value(amount_val), "Kwota")
+            if len(suggestions) >= limit:
+                break
+
+    return suggestions[:limit]
+
+
+def _render_patient_transactions_ajax_payload(
+    patient: Patient,
+    search_query: str,
+    page: int,
+) -> dict[str, object]:
+    """Renderuje fragmenty HTML tabeli transakcji pacjenta oraz paginacji dla AJAX."""
+    transactions, tx_pagination = _build_patient_transactions_page(
+        patient_id=patient.patient_id,
+        search_query=search_query,
+        page=page,
+    )
+
+    is_admin_view = bool(current_user.is_authenticated and current_user.is_admin)
+    pagination_params = {
+        "patient_id": patient.patient_id if is_admin_view else None,
+        "q": search_query if search_query else None,
+    }
+
+    prev_html = ""
+    next_html = ""
+    if tx_pagination and tx_pagination.total_items > 0:
+        render_prev = get_template_attribute("table_pagination.html", "render_prev_page_button")
+        render_next = get_template_attribute("table_pagination.html", "render_next_page_button")
+        prev_html = str(render_prev(tx_pagination, "patient.profile", pagination_params))
+        next_html = str(render_next(tx_pagination, "patient.profile", pagination_params))
+
+    results_html = render_template(
+        "patient/transaction_history_results.html",
+        patient=patient,
+        transactions=transactions,
+        tx_pagination=tx_pagination,
+        tx_search_query=search_query,
+    )
+
+    return {
+        "prev_html": prev_html,
+        "next_html": next_html,
+        "results_html": results_html,
+        "page": tx_pagination.page if tx_pagination else 1,
+        "total_items": tx_pagination.total_items if tx_pagination else 0,
+    }
+
+
 # ==============================================================================
 # 1. GŁÓWNY PANEL PACJENTA (NADCHODZĄCE WIZYTY, BLOKADY 15 MIN)
 # ==============================================================================
@@ -211,7 +507,6 @@ def book_select():
         ensure_patient_wallet_ready(patient.patient_id)
 
     specializations = get_active_specializations()
-
     selected_spec_id = request.args.get("specialization_id", type=int)
     selected_specialization = None
     therapists_for_spec: list[dict] = []
@@ -297,7 +592,7 @@ def book_calendar(therapist_id: int):
 
 @patient_bp.route("/book/login-redirect")
 def guest_login_redirect():
-    """Przekierowuje niezalogowanego użytkownika do logowania lub rejestracji bez blokowania żadnego terminu."""
+    """Przekierowuje niezalogowanego użytkownika do logowania lub rejestracji bez blokowania terminu."""
     target = request.args.get("target", "login").strip().lower()
 
     if current_user.is_authenticated:
@@ -310,7 +605,7 @@ def guest_login_redirect():
     day_iso = request.args.get("day", "").strip()
 
     if therapist_id and specialization_id:
-        redirect_payload = {
+        redirect_payload: dict[str, object] = {
             "therapist_id": therapist_id,
             "specialization_id": specialization_id,
         }
@@ -331,11 +626,6 @@ def guest_login_redirect():
 @role_required("patient", "admin")
 def confirm_booking():
     """Tworzy tymczasową 15-minutową blokadę terminu (PENDING) i przekierowuje do płatności."""
-    therapist_id = request.form.get("therapist_id", type=int)
-    specialization_id = request.form.get("specialization_id", type=int)
-    work_date_str = request.form.get("work_date", "").strip()
-    start_time_str = request.form.get("start_time", "").strip()
-
     readonly_resp = _guard_admin_readonly("patient.dashboard")
     if readonly_resp is not None:
         return readonly_resp
@@ -343,6 +633,11 @@ def confirm_booking():
     patient = _resolve_patient_for_view()
     if patient is None:
         return redirect(url_for("auth.login"))
+
+    therapist_id = request.form.get("therapist_id", type=int)
+    specialization_id = request.form.get("specialization_id", type=int)
+    work_date_str = request.form.get("work_date", "").strip()
+    start_time_str = request.form.get("start_time", "").strip()
 
     if not therapist_id or not specialization_id or not work_date_str or not start_time_str:
         flash("Brak wymaganych danych terminu do utworzenia rezerwacji.", "danger")
@@ -416,9 +711,11 @@ def payment_page(reservation_id: int):
         return redirect(url_for("patient.dashboard"))
 
     now = datetime.now()
-    remaining_seconds = 0
-    if reservation.hold_expires_at and reservation.hold_expires_at > now:
-        remaining_seconds = int((reservation.hold_expires_at - now).total_seconds())
+    remaining_seconds = (
+        int((reservation.hold_expires_at - now).total_seconds())
+        if reservation.hold_expires_at and reservation.hold_expires_at > now
+        else 0
+    )
 
     amount = Decimal(reservation.price_at_booking or Decimal("0.00"))
     can_pay_online = Decimal(patient.balance) >= amount
@@ -434,12 +731,11 @@ def payment_page(reservation_id: int):
     elif reservation.schedule and reservation.schedule.therapist and reservation.schedule.therapist.user:
         therapist_name = reservation.schedule.therapist.user.full_name
 
-    specialization_name = ""
-    if (
-        reservation.therapist_specialization
-        and reservation.therapist_specialization.specialization
-    ):
-        specialization_name = reservation.therapist_specialization.specialization.name
+    specialization_name = (
+        reservation.therapist_specialization.specialization.name
+        if reservation.therapist_specialization and reservation.therapist_specialization.specialization
+        else ""
+    )
 
     weekday_name = POLISH_WEEKDAYS[reservation.start_at.weekday()]
     date_str = reservation.start_at.strftime("%d.%m.%Y")
@@ -595,11 +891,7 @@ def cancel_pending_hold(reservation_id: int):
 @login_required
 @role_required("patient", "admin")
 def cancel_confirmed_visit(reservation_id: int):
-    """
-    Odwołuje potwierdzoną wizytę pacjenta zgodnie z zasadą 24 godzin:
-    - > 24h przed wizytą: pełny zwrot opłaty na saldo pacjenta (i obciążenie terapeuty)
-    - < 24h przed wizytą: brak zwrotu środków
-    """
+    """Odwołuje potwierdzoną wizytę pacjenta zgodnie z zasadą 24 godzin."""
     readonly_resp = _guard_admin_readonly("patient.dashboard")
     if readonly_resp is not None:
         return readonly_resp
@@ -622,11 +914,7 @@ def cancel_confirmed_visit(reservation_id: int):
 @login_required
 @role_required("patient", "admin")
 def reschedule_confirmed_visit(reservation_id: int):
-    """
-    Podstrona przełożenia potwierdzonej wizyty pacjenta (analogiczna do okna płatności):
-    - GET: wyświetla kalendarz dostępnych dni i godzin u danego terapeuty.
-    - POST: sprawdza nowy termin i atomowo przepisuje wizytę (lub zostawia stary termin bez zmian).
-    """
+    """Podstrona przełożenia potwierdzonej wizyty pacjenta."""
     patient = _resolve_patient_for_view()
     if patient is None:
         return redirect(url_for("admin.dashboard" if current_user.is_admin else "auth.login"))
@@ -734,18 +1022,13 @@ def reschedule_confirmed_visit(reservation_id: int):
 
 
 # ==============================================================================
-# 6. PROFIL PACJENTA (PODGLĄD / EDYCJA DANYCH KONTAKTOWYCH + HISTORIA TRANSAKCJI)
+# 6. PROFIL PACJENTA (EDYCJA DANYCH KONTAKTOWYCH + HISTORIA TRANSAKCJI AJAX)
 # ==============================================================================
 @patient_bp.route("/profile", methods=["GET", "POST"])
 @login_required
 @role_required("patient", "admin")
 def profile():
-    """
-    Profil pacjenta:
-    - Adres e-mail i saldo konta (tylko do odczytu)
-    - Numer telefonu i data urodzenia (edytowalne po kliknięciu 'Zmień dane' i zatwierdzeniu)
-    - Historia płatności, zwrotów i nieudanych prób autoryzacji
-    """
+    """Profil pacjenta wraz z edycją danych kontaktowych oraz stronicowaną historią transakcji."""
     patient = _resolve_patient_for_view()
     if patient is None:
         flash("Nie znaleziono aktywnego profilu pacjenta.", "warning")
@@ -796,7 +1079,13 @@ def profile():
             flash("Wystąpił błąd bazy danych podczas zapisywania zmian profilu.", "danger")
             return redirect(url_for("patient.profile", edit="1"))
 
-    transactions = get_patient_wallet_transactions(patient.patient_id)
+    tx_search_query = request.args.get("q", default="", type=str).strip()
+    tx_page = request.args.get("page", default=1, type=int)
+    transactions, tx_pagination = _build_patient_transactions_page(
+        patient_id=patient.patient_id,
+        search_query=tx_search_query,
+        page=tx_page,
+    )
     start_in_edit_mode = (request.args.get("edit") == "1") and not current_user.is_admin
 
     return render_template(
@@ -805,10 +1094,53 @@ def profile():
         user=patient.user,
         wallet_balance=f"{Decimal(patient.balance):.2f}",
         transactions=transactions,
+        tx_pagination=tx_pagination,
+        tx_search_query=tx_search_query,
         start_in_edit_mode=start_in_edit_mode,
     )
 
 
+@patient_bp.route("/profile/transactions/suggestions", methods=["GET"])
+@login_required
+@role_required("patient", "admin")
+def profile_transactions_suggestions():
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w historii transakcji pacjenta."""
+    patient = _resolve_patient_for_view()
+    if patient is None:
+        return jsonify({"suggestions": []}), 404
+
+    q = request.args.get("q", default="", type=str)
+    suggestions = _get_patient_transactions_suggestions(
+        patient_id=patient.patient_id,
+        raw_query=q,
+        limit=3,
+    )
+    return jsonify({"suggestions": suggestions})
+
+
+@patient_bp.route("/profile/transactions/search", methods=["GET"])
+@login_required
+@role_required("patient", "admin")
+def profile_transactions_search():
+    """Dynamicznie zwraca przefiltrowaną historię transakcji pacjenta oraz paginację (AJAX)."""
+    patient = _resolve_patient_for_view()
+    if patient is None:
+        return jsonify({"error": "Nie znaleziono aktywnego profilu pacjenta."}), 404
+
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_patient_transactions_ajax_payload(
+        patient=patient,
+        search_query=q,
+        page=page,
+    )
+    return jsonify(payload)
+
+
+# ==============================================================================
+# 7. PUBLICZNY PROFIL TERAPEUTY (PODGLĄD DLA PACJENTA)
+# ==============================================================================
 @patient_bp.route("/therapist/<int:therapist_id>")
 @login_required
 @role_required("patient", "admin")

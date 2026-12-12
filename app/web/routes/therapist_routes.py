@@ -1012,7 +1012,7 @@ def _render_therapist_transactions_ajax_payload(
         next_html = str(render_next(tx_pagination, pagination_endpoint, pagination_params))
 
     results_html = render_template(
-        "therapist/transaction_history_results.html",
+        "therapist/therapist_transaction_history_results.html",
         therapist=therapist,
         transactions=transactions,
         tx_pagination=tx_pagination,

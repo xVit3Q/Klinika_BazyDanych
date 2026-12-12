@@ -1,0 +1,62 @@
+{% from "table_pagination.html" import render_table_pagination %}
+
+{% set is_admin_view = current_user.is_authenticated and current_user.is_admin %}
+{% set search_q = tx_search_query | default('') %}
+{% set pagination_params = {
+    'patient_id': patient.patient_id if is_admin_view else None,
+    'q': search_q if search_q else None
+} %}
+
+{% if transactions %}
+    <table class="data-table tx-history-table">
+        <thead>
+            <tr>
+                <th style="width: 145px;">Data i godzina</th>
+                <th style="width: 170px;">Rodzaj operacji</th>
+                <th>Powiązana wizyta / szczegóły</th>
+                <th style="width: 120px;">Status</th>
+                <th style="width: 125px;">Kwota</th>
+                <th style="width: 130px;">Saldo po</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for tx in transactions %}
+                <tr class="{% if tx.is_failed %}row-failed-tx{% endif %}">
+                    <td class="nowrap-cell">{{ tx.created_at_label }}</td>
+                    <td><strong>{{ tx.type_label }}</strong></td>
+                    <td>
+                        {% if tx.visit_info != '—' %}
+                            <div><strong>{{ tx.visit_info }}</strong></div>
+                        {% endif %}
+                        <div class="text-muted" style="font-size: 0.85rem;">{{ tx.description }}</div>
+                    </td>
+                    <td class="nowrap-cell">
+                        <span class="badge badge-{{ tx.status_badge }}" style="margin-bottom: 0;">
+                            {{ tx.status_label }}
+                        </span>
+                    </td>
+                    <td class="nowrap-cell">
+                        <span class="{% if tx.is_failed %}text-muted{% elif tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
+                            {{ tx.amount_formatted }}
+                        </span>
+                    </td>
+                    <td class="nowrap-cell"><strong>{{ tx.balance_after_formatted }}</strong></td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if tx_pagination and tx_pagination.total_items > 0 %}
+        <div class="table-pagination-footer">
+            {{ render_table_pagination(tx_pagination, 'patient.profile', pagination_params, show_page_info=True) }}
+        </div>
+    {% endif %}
+{% else %}
+    {% if search_q %}
+        <p class="text-muted">
+            Brak zarejestrowanych operacji spełniających kryterium „<strong>{{ search_q }}</strong>”.
+        </p>
+    {% else %}
+        <p class="text-muted">Brak zarejestrowanych operacji na koncie.</p>
+    {% endif %}
+{% endif %}

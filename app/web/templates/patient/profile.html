@@ -1,4 +1,12 @@
 {% extends "base.html" %}
+{% from "table_pagination.html" import render_prev_page_button, render_next_page_button %}
+
+{% set is_admin_view = current_user.is_authenticated and current_user.is_admin %}
+{% set search_q = tx_search_query | default('') %}
+{% set pagination_params = {
+    'patient_id': patient.patient_id if is_admin_view else None,
+    'q': search_q if search_q else None
+} %}
 
 {% block title %}Profil pacjenta — KlinikaMed{% endblock %}
 
@@ -8,9 +16,14 @@
         <span>
             Tryb podglądu administratora — przeglądasz profil pacjenta <strong>{{ user.full_name }}</strong> (tylko do odczytu).
         </span>
-        <a href="{{ url_for('admin.dashboard') }}" class="btn-secondary btn-sm">
-            &larr; Panel administratora
-        </a>
+        <div class="action-buttons">
+            <a href="{{ url_for('patient.dashboard', patient_id=patient.patient_id) }}" class="btn-primary btn-sm" style="width: auto;">
+                Podgląd wizyt pacjenta
+            </a>
+            <a href="{{ url_for('admin.manage_patients') }}" class="btn-secondary btn-sm">
+                &larr; Lista pacjentów
+            </a>
+        </div>
     </div>
 {% endif %}
 
@@ -26,7 +39,7 @@
             </p>
         </div>
 
-        <a href="{{ url_for('patient.dashboard') }}" class="btn-secondary btn-inline">
+        <a href="{{ url_for('patient.dashboard', patient_id=patient.patient_id if is_admin_view else None) }}" class="btn-secondary btn-inline">
             &larr; Wróć do wizyt
         </a>
     </div>
@@ -120,47 +133,57 @@
         Zestawienie wszystkich opłat za wizyty, otrzymanych zwrotów oraz nieudanych prób płatności.
     </p>
 
-    {% if transactions %}
-        <table class="data-table">
-            <thead>
-                <tr>
-                    <th style="width: 145px;">Data i godzina</th>
-                    <th style="width: 170px;">Rodzaj operacji</th>
-                    <th>Powiązana wizyta / szczegóły</th>
-                    <th style="width: 120px;">Status</th>
-                    <th style="width: 125px;">Kwota</th>
-                    <th style="width: 130px;">Saldo po</th>
-                </tr>
-            </thead>
-            <tbody>
-                {% for tx in transactions %}
-                    <tr class="{% if tx.is_failed %}row-failed-tx{% endif %}">
-                        <td>{{ tx.created_at_label }}</td>
-                        <td><strong>{{ tx.type_label }}</strong></td>
-                        <td>
-                            {% if tx.visit_info != '—' %}
-                                <div><strong>{{ tx.visit_info }}</strong></div>
-                            {% endif %}
-                            <div class="text-muted" style="font-size: 0.85rem;">{{ tx.description }}</div>
-                        </td>
-                        <td>
-                            <span class="badge badge-{{ tx.status_badge }}" style="margin-bottom: 0;">
-                                {{ tx.status_label }}
-                            </span>
-                        </td>
-                        <td>
-                            <span class="{% if tx.is_failed %}text-muted{% elif tx.is_positive %}tx-amount-plus{% else %}tx-amount-minus{% endif %}">
-                                {{ tx.amount_formatted }}
-                            </span>
-                        </td>
-                        <td><strong>{{ tx.balance_after_formatted }}</strong></td>
-                    </tr>
-                {% endfor %}
-            </tbody>
-        </table>
-    {% else %}
-        <p class="text-muted">Brak zarejestrowanych operacji na koncie.</p>
-    {% endif %}
+    <div class="completed-visits-toolbar">
+        <div id="patient-tx-prev-slot" class="completed-visits-toolbar-left">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_prev_page_button(tx_pagination, 'patient.profile', pagination_params) }}
+            {% endif %}
+        </div>
+
+        <form id="patient-tx-filter-form"
+              class="completed-visits-search-form"
+              method="GET"
+              action="{{ url_for('patient.profile') }}">
+            {% if is_admin_view %}
+                <input type="hidden" name="patient_id" value="{{ patient.patient_id }}">
+            {% endif %}
+            <input type="hidden" name="page" value="1">
+
+            <div class="search-autocomplete-wrapper">
+                <input type="text"
+                       id="patient-tx-search-input"
+                       class="completed-visits-search-input"
+                       name="q"
+                       value="{{ search_q }}"
+                       data-suggestions-url="{{ url_for('patient.profile_transactions_suggestions', patient_id=patient.patient_id if is_admin_view else None) }}"
+                       data-search-url="{{ url_for('patient.profile_transactions_search', patient_id=patient.patient_id if is_admin_view else None) }}"
+                       placeholder="Szukaj: data, miesiąc, rodzaj operacji, wizyta, status lub kwota..."
+                       aria-label="Filtruj historię płatności i zwrotów"
+                       aria-autocomplete="list"
+                       aria-expanded="false"
+                       autocomplete="off">
+
+                <div id="patient-tx-suggestions"
+                     class="search-suggestions-dropdown"
+                     role="listbox"
+                     hidden></div>
+            </div>
+
+            <button type="submit" class="btn-secondary btn-sm completed-visits-search-btn">
+                Szukaj
+            </button>
+        </form>
+
+        <div id="patient-tx-next-slot" class="completed-visits-toolbar-right">
+            {% if tx_pagination and tx_pagination.total_items > 0 %}
+                {{ render_next_page_button(tx_pagination, 'patient.profile', pagination_params) }}
+            {% endif %}
+        </div>
+    </div>
+
+    <div id="patient-tx-results">
+        {% include "patient/patient_transaction_history_results.html" %}
+    </div>
 </section>
 
 {% if not current_user.is_admin %}
@@ -221,6 +244,258 @@ document.addEventListener("DOMContentLoaded", function () {
 });
 </script>
 {% endif %}
+
+<script>
+(function () {
+    const form = document.getElementById("patient-tx-filter-form");
+    const input = document.getElementById("patient-tx-search-input");
+    const dropdown = document.getElementById("patient-tx-suggestions");
+    const resultsContainer = document.getElementById("patient-tx-results");
+    const prevSlot = document.getElementById("patient-tx-prev-slot");
+    const nextSlot = document.getElementById("patient-tx-next-slot");
+    if (!form || !input || !dropdown || !resultsContainer) return;
+
+    const suggestionsUrl = input.dataset.suggestionsUrl || "";
+    const searchUrl = input.dataset.searchUrl || "";
+    let currentSuggestions = [];
+    let highlightedIndex = -1;
+    let suggestController = null;
+    let searchController = null;
+    let suggestTimer = null;
+    let searchTimer = null;
+    let lastSearchedKey = `${input.value.trim()}::1`;
+
+    function buildEndpointUrl(baseUrl, paramsObj) {
+        const url = new URL(baseUrl, window.location.origin);
+        Object.entries(paramsObj).forEach(([k, v]) => {
+            if (v !== null && v !== undefined && String(v) !== "") {
+                url.searchParams.set(k, String(v));
+            }
+        });
+        return url.toString();
+    }
+
+    function hideDropdown() {
+        dropdown.hidden = true;
+        dropdown.innerHTML = "";
+        currentSuggestions = [];
+        highlightedIndex = -1;
+        input.setAttribute("aria-expanded", "false");
+    }
+
+    function syncUrlParams(queryText, pageNum) {
+        const currentUrl = new URL(window.location.href);
+        if (queryText) {
+            currentUrl.searchParams.set("q", queryText);
+        } else {
+            currentUrl.searchParams.delete("q");
+        }
+        if (pageNum && pageNum > 1) {
+            currentUrl.searchParams.set("page", String(pageNum));
+        } else {
+            currentUrl.searchParams.delete("page");
+        }
+        window.history.replaceState(null, "", currentUrl.toString());
+    }
+
+    async function runLiveSearch(rawQuery, pageNum = 1, force = false) {
+        if (!searchUrl) return;
+        const cleanQuery = (rawQuery || "").trim();
+        const requestKey = `${cleanQuery}::${pageNum}`;
+        if (!force && requestKey === lastSearchedKey) {
+            return;
+        }
+        lastSearchedKey = requestKey;
+
+        if (searchController) {
+            searchController.abort();
+        }
+        searchController = new AbortController();
+
+        try {
+            const url = buildEndpointUrl(searchUrl, {
+                q: cleanQuery,
+                page: pageNum
+            });
+            const resp = await fetch(url, {
+                signal: searchController.signal,
+                headers: { "Accept": "application/json" }
+            });
+            if (!resp.ok) return;
+
+            const data = await resp.json();
+            resultsContainer.innerHTML = data.results_html || "";
+            if (prevSlot) prevSlot.innerHTML = data.prev_html || "";
+            if (nextSlot) nextSlot.innerHTML = data.next_html || "";
+            syncUrlParams(cleanQuery, data.page || 1);
+        } catch (err) {
+            if (err.name !== "AbortError") {
+                lastSearchedKey = "";
+            }
+        }
+    }
+
+    function applySuggestion(value) {
+        clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
+        input.value = value;
+        hideDropdown();
+        runLiveSearch(value, 1, true);
+    }
+
+    function updateHighlight() {
+        const items = dropdown.querySelectorAll(".search-suggestion-item");
+        items.forEach((btn, idx) => {
+            btn.classList.toggle("is-active", idx === highlightedIndex);
+        });
+    }
+
+    function renderDropdown(items) {
+        currentSuggestions = Array.isArray(items) ? items.slice(0, 3) : [];
+        highlightedIndex = -1;
+        dropdown.innerHTML = "";
+
+        if (currentSuggestions.length === 0) {
+            hideDropdown();
+            return;
+        }
+
+        currentSuggestions.forEach((item) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "search-suggestion-item";
+            btn.setAttribute("role", "option");
+
+            const valueSpan = document.createElement("span");
+            valueSpan.textContent = item.value;
+
+            const catSpan = document.createElement("span");
+            catSpan.className = "search-suggestion-category";
+            catSpan.textContent = item.category || "";
+
+            btn.appendChild(valueSpan);
+            if (item.category) {
+                btn.appendChild(catSpan);
+            }
+
+            btn.addEventListener("mousedown", function (e) {
+                e.preventDefault();
+                applySuggestion(item.value);
+            });
+
+            dropdown.appendChild(btn);
+        });
+
+        dropdown.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+    }
+
+    async function loadSuggestions(queryText) {
+        if (!suggestionsUrl) return;
+        if (suggestController) {
+            suggestController.abort();
+        }
+        suggestController = new AbortController();
+
+        try {
+            const url = buildEndpointUrl(suggestionsUrl, { q: queryText });
+            const resp = await fetch(url, {
+                signal: suggestController.signal,
+                headers: { "Accept": "application/json" }
+            });
+            if (!resp.ok) {
+                hideDropdown();
+                return;
+            }
+            const data = await resp.json();
+            renderDropdown(data.suggestions || []);
+        } catch (err) {
+            if (err.name !== "AbortError") {
+                hideDropdown();
+            }
+        }
+    }
+
+    input.addEventListener("focus", function () {
+        loadSuggestions(input.value);
+    });
+
+    input.addEventListener("click", function () {
+        if (dropdown.hidden) {
+            loadSuggestions(input.value);
+        }
+    });
+
+    input.addEventListener("input", function () {
+        clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
+
+        const val = input.value;
+        const isCleared = val.trim() === "";
+
+        suggestTimer = setTimeout(function () {
+            loadSuggestions(val);
+        }, isCleared ? 0 : 120);
+
+        searchTimer = setTimeout(function () {
+            runLiveSearch(val, 1);
+        }, isCleared ? 0 : 180);
+    });
+
+    form.addEventListener("submit", function (e) {
+        e.preventDefault();
+        clearTimeout(suggestTimer);
+        clearTimeout(searchTimer);
+        hideDropdown();
+        runLiveSearch(input.value, 1, true);
+    });
+
+    input.addEventListener("keydown", function (e) {
+        if (dropdown.hidden || currentSuggestions.length === 0) {
+            if (e.key === "Escape") {
+                hideDropdown();
+            }
+            return;
+        }
+
+        if (e.key === "ArrowDown") {
+            e.preventDefault();
+            highlightedIndex = (highlightedIndex + 1) % currentSuggestions.length;
+            updateHighlight();
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            highlightedIndex =
+                (highlightedIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
+            updateHighlight();
+        } else if (e.key === "Enter" && highlightedIndex >= 0) {
+            e.preventDefault();
+            applySuggestion(currentSuggestions[highlightedIndex].value);
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            hideDropdown();
+        }
+    });
+
+    document.addEventListener("click", function (e) {
+        if (!form.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+
+    [prevSlot, nextSlot, resultsContainer].forEach((container) => {
+        if (!container) return;
+        container.addEventListener("click", function (e) {
+            const pageLink = e.target.closest("a.table-pagination-btn");
+            if (!pageLink) return;
+            e.preventDefault();
+            const targetUrl = new URL(pageLink.href);
+            const targetPage = parseInt(targetUrl.searchParams.get("page") || "1", 10) || 1;
+            hideDropdown();
+            runLiveSearch(input.value, targetPage, true);
+        });
+    });
+})();
+</script>
 
 {% include "change_password.html" %}
 {% endblock %}
