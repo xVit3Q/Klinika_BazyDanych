@@ -1,4 +1,5 @@
 {% extends "base.html" %}
+{% from "table_pagination.html" import render_table_pagination, render_prev_page_button, render_next_page_button %}
 
 {% set is_admin_view = is_admin_preview | default(false) %}
 
@@ -185,45 +186,115 @@
    ZAKŁADKA 2: ZAKOŃCZONE WIZYTY I ROZLICZANIE PŁATNOŚCI NA MIEJSCU
    ============================================================================ #}
 {% elif active_tab == 'completed' %}
+{% set search_q = completed_search_query | default('') %}
+{% set pagination_endpoint = 'admin.therapist_details' if is_admin_view else 'therapist.dashboard' %}
+{% set suggestions_endpoint = url_for('admin.therapist_completed_visits_suggestions', therapist_id=therapist.therapist_id) if is_admin_view else url_for('therapist.completed_visits_suggestions') %}
+{% set pagination_params = {
+    'therapist_id': therapist.therapist_id,
+    'tab': 'completed',
+    'q': search_q if search_q else None
+} if is_admin_view else {
+    'tab': 'completed',
+    'q': search_q if search_q else None
+} %}
+
 <section class="card">
     <h2>Zakończone wizyty</h2>
     <p class="subtitle">
         Historia odbytych konsultacji wraz z możliwością potwierdzenia uregulowania płatności w gabinecie.
     </p>
 
+    <div class="completed-visits-toolbar">
+        <div class="completed-visits-toolbar-left">
+            {% if completed_pagination and completed_pagination.total_items > 0 %}
+                {{ render_prev_page_button(completed_pagination, pagination_endpoint, pagination_params) }}
+            {% endif %}
+        </div>
+
+        <form id="completed-visits-filter-form"
+              class="completed-visits-search-form"
+              method="GET"
+              action="{{ url_for(pagination_endpoint, therapist_id=therapist.therapist_id) if is_admin_view else url_for(pagination_endpoint) }}">
+            <input type="hidden" name="tab" value="completed">
+            <input type="hidden" name="page" value="1">
+
+            <div class="search-autocomplete-wrapper">
+                <input type="text"
+                       id="completed-visits-search-input"
+                       class="completed-visits-search-input"
+                       name="q"
+                       value="{{ search_q }}"
+                       data-suggestions-url="{{ suggestions_endpoint }}"
+                       placeholder="Szukaj: imię lub nazwisko pacjenta, specjalizacja, dzień (15), miesiąc (marzec), rok (2026) lub data (01.01.2003)..."
+                       aria-label="Filtruj zakończone wizyty"
+                       aria-autocomplete="list"
+                       aria-expanded="false"
+                       autocomplete="off">
+
+                <div id="completed-visits-suggestions"
+                     class="search-suggestions-dropdown"
+                     role="listbox"
+                     hidden></div>
+            </div>
+
+            <button type="submit" class="btn-secondary btn-sm completed-visits-search-btn">
+                Szukaj
+            </button>
+
+            {% if search_q %}
+                <a href="{{ panel_url(tab='completed') }}"
+                   class="btn-secondary btn-sm completed-visits-clear-btn">
+                    Wyczyść
+                </a>
+            {% endif %}
+        </form>
+
+        <div class="completed-visits-toolbar-right">
+            {% if completed_pagination and completed_pagination.total_items > 0 %}
+                {{ render_next_page_button(completed_pagination, pagination_endpoint, pagination_params) }}
+            {% endif %}
+        </div>
+    </div>
+
     {% if completed_visits %}
-        <table class="data-table">
+        <table class="data-table completed-visits-table">
             <thead>
                 <tr>
-                    <th style="width: 185px;">Data</th>
-                    <th style="width: 125px;">Godzina</th>
-                    <th>Pacjent</th>
-                    <th>Specjalizacja</th>
-                    <th style="width: 110px;">Kwota</th>
-                    <th style="width: 215px;">Status rozliczenia</th>
-                    <th style="width: 165px;">Akcja</th>
+                    <th class="col-date">Data</th>
+                    <th class="col-time">Godzina</th>
+                    <th class="col-patient">Pacjent</th>
+                    <th class="col-spec">Specjalizacja</th>
+                    <th class="col-amount">Kwota</th>
+                    <th class="col-status">Status rozliczenia</th>
+                    <th class="col-action">Akcja</th>
                 </tr>
             </thead>
             <tbody>
                 {% for visit in completed_visits %}
                     <tr>
-                        <td><strong>{{ visit.day_label }}</strong></td>
-                        <td>{{ visit.time_label }}</td>
+                        <td class="nowrap-cell"><strong>{{ visit.day_label }}</strong></td>
+                        <td class="nowrap-cell">{{ visit.time_label }}</td>
                         <td>{{ visit.patient_name }}</td>
                         <td>{{ visit.specialization_name }}</td>
-                        <td><strong>{{ visit.price_formatted }}</strong></td>
-                        <td>
-                            <span class="badge badge-{{ visit.payment_badge }}" style="margin-bottom: 0;">
+                        <td class="nowrap-cell"><strong>{{ visit.price_formatted }}</strong></td>
+                        <td class="nowrap-cell">
+                            <span class="badge badge-{{ visit.payment_badge }} badge-inline">
                                 {{ visit.payment_status_label }}
                             </span>
                         </td>
-                        <td>
+                        <td class="nowrap-cell">
                             {% if visit.can_settle_on_site %}
                                 <form method="POST"
                                       action="{{ settle_onsite_url(visit.reservation_id) }}"
                                       data-confirm="Potwierdzić przyjęcie płatności na miejscu ({{ visit.price_formatted }}) od pacjenta {{ visit.patient_name }}?"
                                       onsubmit="return confirm(this.dataset.confirm);">
-                                    <button type="submit" class="btn-primary btn-sm" style="width: auto;">
+                                    {% if search_q %}
+                                        <input type="hidden" name="q" value="{{ search_q }}">
+                                    {% endif %}
+                                    {% if completed_pagination %}
+                                        <input type="hidden" name="page" value="{{ completed_pagination.page }}">
+                                    {% endif %}
+                                    <button type="submit" class="btn-primary btn-sm btn-auto-width">
                                         Potwierdź wpłatę
                                     </button>
                                 </form>
@@ -235,10 +306,175 @@
                 {% endfor %}
             </tbody>
         </table>
+
+        {% if completed_pagination and completed_pagination.total_items > 0 %}
+            <div class="table-pagination-footer">
+                {{ render_table_pagination(completed_pagination, pagination_endpoint, pagination_params, show_page_info=True) }}
+            </div>
+        {% endif %}
     {% else %}
-        <p class="text-muted">Brak zakończonych wizyt do wyświetlenia.</p>
+        {% if search_q %}
+            <p class="text-muted">
+                Brak zakończonych wizyt spełniających kryterium „<strong>{{ search_q }}</strong>”.
+            </p>
+        {% else %}
+            <p class="text-muted">Brak zakończonych wizyt do wyświetlenia.</p>
+        {% endif %}
     {% endif %}
 </section>
+
+<script>
+(function () {
+    const form = document.getElementById("completed-visits-filter-form");
+    const input = document.getElementById("completed-visits-search-input");
+    const dropdown = document.getElementById("completed-visits-suggestions");
+    if (!form || !input || !dropdown) return;
+
+    const suggestionsUrl = input.dataset.suggestionsUrl || "";
+    let currentSuggestions = [];
+    let highlightedIndex = -1;
+    let fetchController = null;
+    let suggestTimer = null;
+
+    function hideDropdown() {
+        dropdown.hidden = true;
+        dropdown.innerHTML = "";
+        currentSuggestions = [];
+        highlightedIndex = -1;
+        input.setAttribute("aria-expanded", "false");
+    }
+
+    function applySuggestion(value) {
+        clearTimeout(suggestTimer);
+        input.value = value;
+        hideDropdown();
+        form.submit();
+    }
+
+    function updateHighlight() {
+        const items = dropdown.querySelectorAll(".search-suggestion-item");
+        items.forEach((btn, idx) => {
+            btn.classList.toggle("is-active", idx === highlightedIndex);
+        });
+    }
+
+    function renderDropdown(items) {
+        currentSuggestions = Array.isArray(items) ? items.slice(0, 3) : [];
+        highlightedIndex = -1;
+        dropdown.innerHTML = "";
+
+        if (currentSuggestions.length === 0) {
+            hideDropdown();
+            return;
+        }
+
+        currentSuggestions.forEach((item) => {
+            const btn = document.createElement("button");
+            btn.type = "button";
+            btn.className = "search-suggestion-item";
+            btn.setAttribute("role", "option");
+
+            const valueSpan = document.createElement("span");
+            valueSpan.textContent = item.value;
+
+            const catSpan = document.createElement("span");
+            catSpan.className = "search-suggestion-category";
+            catSpan.textContent = item.category || "";
+
+            btn.appendChild(valueSpan);
+            if (item.category) {
+                btn.appendChild(catSpan);
+            }
+
+            btn.addEventListener("mousedown", function (e) {
+                e.preventDefault();
+                applySuggestion(item.value);
+            });
+
+            dropdown.appendChild(btn);
+        });
+
+        dropdown.hidden = false;
+        input.setAttribute("aria-expanded", "true");
+    }
+
+    async function loadSuggestions(queryText) {
+        if (!suggestionsUrl) return;
+        if (fetchController) {
+            fetchController.abort();
+        }
+        fetchController = new AbortController();
+
+        try {
+            const url = `${suggestionsUrl}?q=${encodeURIComponent(queryText)}`;
+            const resp = await fetch(url, {
+                signal: fetchController.signal,
+                headers: { "Accept": "application/json" }
+            });
+            if (!resp.ok) {
+                hideDropdown();
+                return;
+            }
+            const data = await resp.json();
+            renderDropdown(data.suggestions || []);
+        } catch (err) {
+            if (err.name !== "AbortError") {
+                hideDropdown();
+            }
+        }
+    }
+
+    input.addEventListener("focus", function () {
+        loadSuggestions(input.value);
+    });
+
+    input.addEventListener("click", function () {
+        if (dropdown.hidden) {
+            loadSuggestions(input.value);
+        }
+    });
+
+    input.addEventListener("input", function () {
+        clearTimeout(suggestTimer);
+        const val = input.value;
+        suggestTimer = setTimeout(function () {
+            loadSuggestions(val);
+        }, 120);
+    });
+
+    input.addEventListener("keydown", function (e) {
+        if (dropdown.hidden || currentSuggestions.length === 0) {
+            if (e.key === "Escape") {
+                hideDropdown();
+            }
+            return;
+        }
+
+        if (e.key === "ArrowDown") {
+            e.preventDefault();
+            highlightedIndex = (highlightedIndex + 1) % currentSuggestions.length;
+            updateHighlight();
+        } else if (e.key === "ArrowUp") {
+            e.preventDefault();
+            highlightedIndex =
+                (highlightedIndex - 1 + currentSuggestions.length) % currentSuggestions.length;
+            updateHighlight();
+        } else if (e.key === "Enter" && highlightedIndex >= 0) {
+            e.preventDefault();
+            applySuggestion(currentSuggestions[highlightedIndex].value);
+        } else if (e.key === "Escape") {
+            e.preventDefault();
+            hideDropdown();
+        }
+    });
+
+    document.addEventListener("click", function (e) {
+        if (!form.contains(e.target)) {
+            hideDropdown();
+        }
+    });
+})();
+</script>
 
 {# ============================================================================
    ZAKŁADKA 3: INTERAKTYWNY PODGLĄD GRAFIKU PRACY Z KALENDARZEM I LEGENDĄ

@@ -4,21 +4,25 @@ from decimal import Decimal
 import io
 import os
 import re
+from typing import Any
 
-from flask import Blueprint, current_app, flash, redirect, render_template, request, url_for
+from flask import Blueprint, current_app, flash, jsonify, redirect, render_template, request, url_for
 from flask_login import current_user, login_required
-from sqlalchemy import and_, or_
+from sqlalchemy import and_, extract, false, or_
 from sqlalchemy.exc import SQLAlchemyError
-from sqlalchemy.orm import joinedload
+from sqlalchemy.orm import joinedload, selectinload
 
 from app.clinic_settings import CLINIC_SCHEDULE_TABLE, get_specialization_config
 from app.database import db
 from app.database.models import (
+    Patient,
     Payment,
     Reservation,
     Schedule,
+    Specialization,
     Therapist,
     TherapistSpecialization,
+    User,
 )
 from app.web import role_required
 from app.web.services.booking_service import (
@@ -27,6 +31,7 @@ from app.web.services.booking_service import (
 )
 from app.web.services.holiday_service import get_day_off_entry, get_days_off_map
 from app.web.services.notification_service import create_notification
+from app.web.services.pagination_service import PaginationResult, paginate_select
 from app.web.services.payment_service import refund_reservation_if_paid
 from app.web.forms.admin_forms import ManageScheduleForm
 from app.web.services.schedule_service import (
@@ -51,6 +56,42 @@ therapist_bp = Blueprint("therapist", __name__, url_prefix="/therapist")
 PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
 ALLOWED_AVATAR_EXTENSIONS = {".jpg", ".jpeg", ".png", ".webp"}
 MAX_AVATAR_BYTES = 20 * 1024 * 1024
+
+_DATE_FULL_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})\.(\d{4})$")
+_DATE_MONTH_YEAR_RE = re.compile(r"^(\d{1,2})\.(\d{4})$")
+_DATE_DAY_MONTH_RE = re.compile(r"^(\d{1,2})\.(\d{1,2})$")
+
+_POLISH_ASCII_MAP = str.maketrans("ąćęłńóśźż", "acelnoszz")
+
+_POLISH_MONTH_NAMES: dict[str, int] = {
+    "styczen": 1, "stycznia": 1, "styczniu": 1,
+    "luty": 2, "lutego": 2, "lutym": 2,
+    "marzec": 3, "marca": 3, "marcu": 3,
+    "kwiecien": 4, "kwietnia": 4, "kwietniu": 4,
+    "maj": 5, "maja": 5, "maju": 5,
+    "czerwiec": 6, "czerwca": 6, "czerwcu": 6,
+    "lipiec": 7, "lipca": 7, "lipcu": 7,
+    "sierpien": 8, "sierpnia": 8, "sierpniu": 8,
+    "wrzesien": 9, "wrzesnia": 9, "wrzesniu": 9,
+    "pazdziernik": 10, "pazdziernika": 10, "pazdzierniku": 10,
+    "listopad": 11, "listopada": 11, "listopadzie": 11,
+    "grudzien": 12, "grudnia": 12, "grudniu": 12,
+}
+
+_POLISH_MONTH_NOMINATIVE: list[tuple[str, str]] = [
+    ("styczeń", "styczen"),
+    ("luty", "luty"),
+    ("marzec", "marzec"),
+    ("kwiecień", "kwiecien"),
+    ("maj", "maj"),
+    ("czerwiec", "czerwiec"),
+    ("lipiec", "lipiec"),
+    ("sierpień", "sierpien"),
+    ("wrzesień", "wrzesien"),
+    ("październik", "pazdziernik"),
+    ("listopad", "listopad"),
+    ("grudzień", "grudzien"),
+]
 
 
 def _get_therapist_avatar_path(therapist_id: int) -> str:
@@ -211,12 +252,207 @@ def _build_upcoming_two_weeks(therapist_id: int) -> list[dict]:
     return days_list
 
 
-def _build_completed_visits(therapist_id: int) -> list[dict]:
-    """Buduje listę zakończonych wizyt terapeuty wraz ze statusem płatności na miejscu."""
+def _normalize_search_token(token: str) -> str:
+    return token.strip().lower().translate(_POLISH_ASCII_MAP)
+
+
+def _escape_like_pattern(value: str) -> str:
+    return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+
+
+def _case_insensitive_like_variants(token: str) -> list[str]:
+    """
+    Zwraca warianty wielkości liter dla wzorca LIKE (małe litery, wielka pierwsza litera,
+    wielkie litery), aby wyszukiwanie działało niezależnie od wielkości liter także
+    dla polskich znaków diakrytycznych.
+    """
+    lower_val = token.lower()
+    variants = [lower_val]
+    cap_val = lower_val.capitalize()
+    if cap_val not in variants:
+        variants.append(cap_val)
+    upper_val = token.upper()
+    if upper_val not in variants:
+        variants.append(upper_val)
+    return [_escape_like_pattern(v) for v in variants]
+
+
+def _build_completed_visits_search_filters(search_query: str) -> list[Any]:
+    """
+    Buduje listę warunków SQLAlchemy WHERE na podstawie jednego pola tekstowego:
+    - pełna data DD.MM.RRRR (np. 01.01.2003) -> zakres jednego dnia (indeksowalny),
+    - miesiąc i rok MM.RRRR (np. 12.2026) -> zakres całego miesiąca (indeksowalny),
+    - dzień i miesiąc DD.MM (np. 10.12) -> dzień oraz miesiąc wizyty,
+    - sama liczba 1..31 -> dzień miesiąca wizyty,
+    - sama liczba >= 2000 -> rok wizyty (zakres roczny, indeksowalny),
+    - pełna nazwa miesiąca po polsku (np. 'marzec', 'MARZEC', 'marca') -> miesiąc wizyty,
+    - dowolny inny tekst -> niewrażliwe na wielkość liter dopasowanie od początku słowa
+      po imieniu pacjenta, nazwisku pacjenta lub nazwie specjalizacji.
+    """
+    clean_query = (search_query or "").strip()
+    if not clean_query:
+        return []
+
+    conditions: list[Any] = []
+    for raw_token in clean_query.split():
+        # 1. Pełna data: DD.MM.RRRR (np. 01.01.2003)
+        m_full = _DATE_FULL_RE.match(raw_token)
+        if m_full:
+            day_num, month_num, year_num = map(int, m_full.groups())
+            try:
+                target_day = date(year_num, month_num, day_num)
+                day_start = datetime.combine(target_day, time.min)
+                day_end = day_start + timedelta(days=1)
+                conditions.append(
+                    and_(
+                        Reservation.start_at >= day_start,
+                        Reservation.start_at < day_end,
+                    )
+                )
+            except ValueError:
+                conditions.append(false())
+            continue
+
+        # 2. Miesiąc i rok: MM.RRRR (np. 12.2026)
+        m_my = _DATE_MONTH_YEAR_RE.match(raw_token)
+        if m_my:
+            month_num, year_num = map(int, m_my.groups())
+            if 1 <= month_num <= 12 and year_num >= 1900:
+                month_start = datetime(year_num, month_num, 1, 0, 0, 0)
+                if month_num == 12:
+                    next_month_start = datetime(year_num + 1, 1, 1, 0, 0, 0)
+                else:
+                    next_month_start = datetime(year_num, month_num + 1, 1, 0, 0, 0)
+                conditions.append(
+                    and_(
+                        Reservation.start_at >= month_start,
+                        Reservation.start_at < next_month_start,
+                    )
+                )
+            else:
+                conditions.append(false())
+            continue
+
+        # 3. Dzień i miesiąc: DD.MM (np. 10.12)
+        m_dm = _DATE_DAY_MONTH_RE.match(raw_token)
+        if m_dm:
+            day_num, month_num = map(int, m_dm.groups())
+            if 1 <= day_num <= 31 and 1 <= month_num <= 12:
+                conditions.append(
+                    and_(
+                        extract("day", Reservation.start_at) == day_num,
+                        extract("month", Reservation.start_at) == month_num,
+                    )
+                )
+            else:
+                conditions.append(false())
+            continue
+
+        # 4. Sama liczba całkowita: 1..31 -> dzień, >= 2000 -> rok
+        if raw_token.isdigit():
+            num_val = int(raw_token)
+            if 1 <= num_val <= 31:
+                conditions.append(extract("day", Reservation.start_at) == num_val)
+            elif num_val >= 2000:
+                year_start = datetime(num_val, 1, 1, 0, 0, 0)
+                year_end = datetime(num_val + 1, 1, 1, 0, 0, 0)
+                conditions.append(
+                    and_(
+                        Reservation.start_at >= year_start,
+                        Reservation.start_at < year_end,
+                    )
+                )
+            else:
+                conditions.append(false())
+            continue
+
+        # 5. Pełna nazwa miesiąca (np. "marzec", "MARZEC", "marca", "październik")
+        normalized_token = _normalize_search_token(raw_token)
+        if normalized_token in _POLISH_MONTH_NAMES:
+            month_num = _POLISH_MONTH_NAMES[normalized_token]
+            conditions.append(extract("month", Reservation.start_at) == month_num)
+            continue
+
+        # 6. Niewrażliwe na wielkość liter wyszukiwanie od początku słowa:
+        #    imię pacjenta, nazwisko pacjenta lub nazwa specjalizacji
+        token_clauses: list[Any] = []
+        for escaped_term in _case_insensitive_like_variants(raw_token):
+            prefix_pattern = f"{escaped_term}%"
+            word_prefix_pattern = f"% {escaped_term}%"
+            token_clauses.extend(
+                [
+                    db.func.lower(User.first_name).like(prefix_pattern, escape="\\"),
+                    db.func.lower(User.last_name).like(prefix_pattern, escape="\\"),
+                    db.func.lower(Specialization.name).like(prefix_pattern, escape="\\"),
+                    db.func.lower(Specialization.name).like(word_prefix_pattern, escape="\\"),
+                ]
+            )
+        conditions.append(or_(*token_clauses))
+
+    return conditions
+
+
+def _matches_word_prefix_ci(text: str, query_lower: str) -> bool:
+    """Sprawdza bez rozróżniania wielkości liter, czy dowolne słowo w `text` zaczyna się od `query_lower`."""
+    if not text or not query_lower:
+        return False
+    lower_text = text.lower()
+    if lower_text.startswith(query_lower):
+        return True
+    return any(word.startswith(query_lower) for word in lower_text.split())
+
+
+def _get_completed_visits_suggestions(
+    therapist_id: int,
+    raw_query: str = "",
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """
+    Zwraca maksymalnie 3 podpowiedzi wyszukiwania dla tabeli zakończonych wizyt
+    danego terapeuty (współdzielone przez widok terapeuty oraz podgląd administratora).
+    Dopasowanie jest całkowicie niewrażliwe na wielkość liter.
+    """
     now = datetime.now()
-    reservations = list(
-        db.session.scalars(
-            db.select(Reservation)
+    clean_query = (raw_query or "").strip()
+    suggestions: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+
+    def _add_suggestion(value: str, category: str) -> None:
+        clean_val = value.strip()
+        if not clean_val:
+            return
+        key = clean_val.lower()
+        if key in seen_values or len(suggestions) >= limit:
+            return
+        seen_values.add(key)
+        suggestions.append({"value": clean_val, "category": category})
+
+    # Przypadek 1: Puste pole (po kliknięciu search bara) -> kontekstowe podpowiedzi terapeuty
+    if not clean_query:
+        spec_names = list(
+            db.session.scalars(
+                db.select(Specialization.name)
+                .join(
+                    TherapistSpecialization,
+                    TherapistSpecialization.specialization_id
+                    == Specialization.specialization_id,
+                )
+                .where(
+                    TherapistSpecialization.therapist_id == therapist_id,
+                    TherapistSpecialization.is_active.is_(True),
+                    Specialization.is_active.is_(True),
+                )
+                .order_by(Specialization.name.asc())
+                .limit(2)
+            ).all()
+        )
+        for spec_name in spec_names:
+            _add_suggestion(spec_name, "Specjalizacja")
+
+        recent_visit = db.session.execute(
+            db.select(User.first_name, User.last_name, Reservation.start_at)
+            .join(Patient, Patient.user_id == User.user_id)
+            .join(Reservation, Reservation.patient_id == Patient.patient_id)
             .join(
                 TherapistSpecialization,
                 Reservation.therapist_specialization_id
@@ -228,21 +464,151 @@ def _build_completed_visits(therapist_id: int) -> list[dict]:
                 Reservation.status == "CONFIRMED",
                 Reservation.end_at < now,
             )
-            .options(
-                joinedload(Reservation.patient),
-                joinedload(Reservation.therapist_specialization).joinedload(
-                    TherapistSpecialization.specialization
-                ),
-                joinedload(Reservation.payments),
-            )
             .order_by(Reservation.start_at.desc())
+            .limit(1)
+        ).first()
+
+        if recent_visit is not None:
+            first_name, last_name, visit_start = recent_visit
+            _add_suggestion(f"{first_name} {last_name}", "Pacjent")
+            if visit_start is not None:
+                _add_suggestion(str(visit_start.year), "Rok")
+
+        return suggestions[:limit]
+
+    # Przypadek 2: Użytkownik wpisuje frazę -> niewrażliwe na wielkość liter uzupełnianie
+    tokens = clean_query.split()
+    prefix_tokens = tokens[:-1]
+    prefix_str = " ".join(prefix_tokens).strip()
+    active_token = tokens[-1]
+    active_lower = active_token.lower()
+
+    def _compose_value(completed_token: str) -> str:
+        return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
+
+    # 2a. Specjalizacje terapeuty pasujące od początku słowa (bez rozróżniania wielkości liter)
+    therapist_specs = list(
+        db.session.scalars(
+            db.select(Specialization.name)
+            .join(
+                TherapistSpecialization,
+                TherapistSpecialization.specialization_id
+                == Specialization.specialization_id,
+            )
+            .where(
+                TherapistSpecialization.therapist_id == therapist_id,
+                TherapistSpecialization.is_active.is_(True),
+            )
+            .order_by(Specialization.name.asc())
+        ).all()
+    )
+    for spec_name in therapist_specs:
+        if len(tokens) > 1 and all(_matches_word_prefix_ci(spec_name, t.lower()) for t in tokens):
+            _add_suggestion(spec_name, "Specjalizacja")
+        elif _matches_word_prefix_ci(spec_name, active_lower):
+            _add_suggestion(_compose_value(spec_name), "Specjalizacja")
+        if len(suggestions) >= limit:
+            break
+
+    # 2b. Pacjenci z zakończonymi wizytami u tego terapeuty (imię lub nazwisko, case-insensitive)
+    if len(suggestions) < limit:
+        therapist_patients = db.session.execute(
+            db.select(User.first_name, User.last_name)
+            .distinct()
+            .join(Patient, Patient.user_id == User.user_id)
+            .join(Reservation, Reservation.patient_id == Patient.patient_id)
+            .join(
+                TherapistSpecialization,
+                Reservation.therapist_specialization_id
+                == TherapistSpecialization.therapist_specialization_id,
+            )
+            .where(
+                TherapistSpecialization.therapist_id == therapist_id,
+                Reservation.is_active.is_(True),
+                Reservation.status == "CONFIRMED",
+                Reservation.end_at < now,
+            )
+            .order_by(User.last_name.asc(), User.first_name.asc())
+        ).all()
+
+        for first_name, last_name in therapist_patients:
+            full_name = f"{first_name} {last_name}"
+            if len(tokens) > 1 and all(_matches_word_prefix_ci(full_name, t.lower()) for t in tokens):
+                # Np. użytkownik wpisał "maria w" -> podpowiadamy pełne "Maria Wiśniewska"
+                _add_suggestion(full_name, "Pacjent")
+            elif _matches_word_prefix_ci(full_name, active_lower):
+                _add_suggestion(_compose_value(full_name), "Pacjent")
+            if len(suggestions) >= limit:
+                break
+
+    # 2c. Nazwy miesięcy po polsku pasujące od początku (bez rozróżniania wielkości liter)
+    if len(suggestions) < limit and not active_token.isdigit():
+        norm_active = _normalize_search_token(active_token)
+        for display_month, ascii_month in _POLISH_MONTH_NOMINATIVE:
+            if display_month.lower().startswith(active_lower) or (
+                norm_active and ascii_month.startswith(norm_active)
+            ):
+                _add_suggestion(_compose_value(display_month), "Miesiąc")
+                if len(suggestions) >= limit:
+                    break
+
+    return suggestions[:limit]
+
+
+def _build_completed_visits(
+    therapist_id: int,
+    search_query: str = "",
+    page: int = 1,
+    per_page: int | None = None,
+) -> tuple[list[dict], PaginationResult]:
+    """
+    Pobiera pojedynczą stronę zakończonych wizyt terapeuty wraz ze statusem płatności
+    na miejscu, z filtrowaniem po stronie bazy danych oraz bez problemu N+1 queries.
+    """
+    now = datetime.now()
+    search_filters = _build_completed_visits_search_filters(search_query)
+
+    base_stmt = (
+        db.select(Reservation)
+        .join(
+            TherapistSpecialization,
+            Reservation.therapist_specialization_id
+            == TherapistSpecialization.therapist_specialization_id,
         )
-        .unique()
-        .all()
+        .join(
+            Specialization,
+            TherapistSpecialization.specialization_id == Specialization.specialization_id,
+        )
+        .join(Patient, Reservation.patient_id == Patient.patient_id)
+        .join(User, Patient.user_id == User.user_id)
+        .where(
+            TherapistSpecialization.therapist_id == therapist_id,
+            Reservation.is_active.is_(True),
+            Reservation.status == "CONFIRMED",
+            Reservation.end_at < now,
+            *search_filters,
+        )
+        .order_by(Reservation.start_at.desc(), Reservation.reservation_id.desc())
+    )
+
+    loader_options = (
+        joinedload(Reservation.patient).joinedload(Patient.user),
+        joinedload(Reservation.therapist_specialization).joinedload(
+            TherapistSpecialization.specialization
+        ),
+        selectinload(Reservation.payments),
+    )
+
+    pagination = paginate_select(
+        base_stmt=base_stmt,
+        page=page,
+        per_page=per_page,
+        loader_options=loader_options,
+        unique_results=False,
     )
 
     completed: list[dict] = []
-    for res in reservations:
+    for res in pagination.items:
         paid_payment = next((p for p in res.payments if p.status == "PAID"), None)
         if paid_payment is not None:
             if paid_payment.method == "ON_SITE":
@@ -283,7 +649,7 @@ def _build_completed_visits(therapist_id: int) -> list[dict]:
             }
         )
 
-    return completed
+    return completed, pagination
 
 
 def _build_therapist_schedule_calendar(
@@ -535,14 +901,22 @@ def dashboard():
         month = today.month
     selected_day = request.args.get("day", default=None, type=str)
 
+    completed_search_query = request.args.get("q", default="", type=str).strip()
+    completed_page = request.args.get("page", default=1, type=int)
+
     upcoming_week = []
     completed_visits = []
+    completed_pagination = None
     calendar_data = None
 
     if active_tab == "visits":
         upcoming_week = _build_upcoming_two_weeks(therapist.therapist_id)
     elif active_tab == "completed":
-        completed_visits = _build_completed_visits(therapist.therapist_id)
+        completed_visits, completed_pagination = _build_completed_visits(
+            therapist_id=therapist.therapist_id,
+            search_query=completed_search_query,
+            page=completed_page,
+        )
     else:
         calendar_data = _build_therapist_schedule_calendar(
             therapist=therapist,
@@ -557,9 +931,29 @@ def dashboard():
         active_tab=active_tab,
         upcoming_week=upcoming_week,
         completed_visits=completed_visits,
+        completed_pagination=completed_pagination,
+        completed_search_query=completed_search_query,
         calendar_data=calendar_data,
         is_admin_preview=False,
     )
+
+
+@therapist_bp.route("/completed-visits/suggestions", methods=["GET"])
+@login_required
+@role_required("therapist")
+def completed_visits_suggestions():
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania dla zakończonych wizyt."""
+    therapist = current_user.therapist
+    if therapist is None:
+        return jsonify({"suggestions": []}), 404
+
+    q = request.args.get("q", default="", type=str)
+    suggestions = _get_completed_visits_suggestions(
+        therapist_id=therapist.therapist_id,
+        raw_query=q,
+        limit=3,
+    )
+    return jsonify({"suggestions": suggestions})
 
 
 # ==============================================================================
@@ -1062,7 +1456,17 @@ def settle_onsite_route(reservation_id: int):
         db.session.rollback()
         flash("Wystąpił błąd bazy danych podczas potwierdzania wpłaty.", "danger")
 
-    return redirect(url_for("therapist.dashboard", tab="completed"))
+    return_q = request.form.get("q", "").strip()
+    return_page = request.form.get("page", type=int)
+
+    return redirect(
+        url_for(
+            "therapist.dashboard",
+            tab="completed",
+            q=return_q or None,
+            page=return_page if return_page and return_page > 1 else None,
+        )
+    )
 
 
 # ==============================================================================

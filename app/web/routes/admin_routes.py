@@ -24,6 +24,10 @@ from app.web.forms.admin_forms import (
     BalanceAdjustmentForm,
     ManageScheduleForm,
 )
+from app.web.routes.therapist_routes import (
+    _build_completed_visits,
+    _get_completed_visits_suggestions,
+)
 from app.web.services.payment_service import (
     adjust_wallet_balance_for_testing,
     ensure_patient_wallet_ready,
@@ -192,10 +196,45 @@ def therapist_details(therapist_id: int):
         flash("Nie znaleziono aktywnego terapeuty.", "warning")
         return redirect(url_for("admin.manage_staff"))
 
+    context = build_therapist_dashboard_context(therapist, is_admin_preview=True)
+    completed_search_query = request.args.get("q", default="", type=str).strip()
+    completed_page = request.args.get("page", default=1, type=int)
+
+    if context.get("active_tab") == "completed":
+        completed_visits, completed_pagination = _build_completed_visits(
+            therapist_id=therapist.therapist_id,
+            search_query=completed_search_query,
+            page=completed_page,
+        )
+        context["completed_visits"] = completed_visits
+        context["completed_pagination"] = completed_pagination
+        context["completed_search_query"] = completed_search_query
+    else:
+        context.setdefault("completed_pagination", None)
+        context.setdefault("completed_search_query", "")
+
     return render_template(
         "therapist/dashboard.html",
-        **build_therapist_dashboard_context(therapist, is_admin_preview=True),
+        **context,
     )
+
+
+@admin_bp.route("/staff/<int:therapist_id>/completed-visits/suggestions", methods=["GET"])
+@login_required
+@role_required("admin")
+def therapist_completed_visits_suggestions(therapist_id: int):
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w podglądzie terapeuty."""
+    therapist = get_therapist_by_id(therapist_id)
+    if therapist is None:
+        return jsonify({"suggestions": []}), 404
+
+    q = request.args.get("q", default="", type=str)
+    suggestions = _get_completed_visits_suggestions(
+        therapist_id=therapist.therapist_id,
+        raw_query=q,
+        limit=3,
+    )
+    return jsonify({"suggestions": suggestions})
 
 
 @admin_bp.route("/staff/<int:therapist_id>/profile")
@@ -918,8 +957,17 @@ def settle_therapist_onsite_route(therapist_id: int, reservation_id: int):
         db.session.rollback()
         flash("Wystąpił błąd podczas rozliczania płatności na miejscu.", "danger")
 
+    return_q = request.form.get("q", "").strip()
+    return_page = request.form.get("page", type=int)
+
     return redirect(
-        url_for("admin.therapist_details", therapist_id=therapist_id, tab="completed")
+        url_for(
+            "admin.therapist_details",
+            therapist_id=therapist_id,
+            tab="completed",
+            q=return_q or None,
+            page=return_page if return_page and return_page > 1 else None,
+        )
     )
 
 

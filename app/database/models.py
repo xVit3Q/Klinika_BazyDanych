@@ -24,7 +24,7 @@ class User(UserMixin, db.Model):
     user_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     email = db.Column(db.String(255), nullable=False, unique=True, index=True)
     password_hash = db.Column(db.String(255), nullable=False)
-    first_name = db.Column(db.String(100), nullable=False)
+    first_name = db.Column(db.String(100), nullable=False, index=True)
     last_name = db.Column(db.String(100), nullable=False)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
@@ -255,16 +255,17 @@ class Reservation(db.Model):
     __tablename__ = "reservations"
 
     reservation_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
-    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False)
-    schedule_id = db.Column(db.Integer, db.ForeignKey("schedule.schedule_id"), nullable=False)
+    patient_id = db.Column(db.Integer, db.ForeignKey("patients.patient_id"), nullable=False, index=True)
+    schedule_id = db.Column(db.Integer, db.ForeignKey("schedule.schedule_id"), nullable=False, index=True)
     therapist_specialization_id = db.Column(
         db.Integer,
         db.ForeignKey("therapist_specializations.therapist_specialization_id"),
         nullable=False,
+        index=True,
     )
-    start_at = db.Column(db.DateTime, nullable=False)
-    end_at = db.Column(db.DateTime, nullable=False)
-    status = db.Column(db.String(30), nullable=False, default="PENDING")
+    start_at = db.Column(db.DateTime, nullable=False, index=True)
+    end_at = db.Column(db.DateTime, nullable=False, index=True)
+    status = db.Column(db.String(30), nullable=False, default="PENDING", index=True)
     price_at_booking = db.Column(db.Numeric(10, 2), nullable=False)
     hold_expires_at = db.Column(db.DateTime, nullable=True)
     cancellation_reason = db.Column(db.String(255), nullable=True)
@@ -280,6 +281,7 @@ class Reservation(db.Model):
             "status IN ('PENDING', 'CONFIRMED', 'CANCELLED', 'EXPIRED', 'COMPLETED')",
             name="chk_reservation_status",
         ),
+        db.Index("ix_reservations_status_end_start", "status", "end_at", "start_at"),
     )
     patient = db.relationship("Patient", back_populates="reservations")
     schedule = db.relationship("Schedule", back_populates="reservations")

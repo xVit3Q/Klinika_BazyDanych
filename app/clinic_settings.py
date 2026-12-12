@@ -101,3 +101,9 @@ def get_specialization_config(specialization_name: str) -> dict:
         "price": CLINIC_SCHEDULE_TABLE["default_visit_price"],
         "description": "",
     }
+# ==============================================================================
+# TABELA 7: PARAMETRY PAGINACJI TABEL W APLIKACJI
+# ==============================================================================
+PAGINATION_TABLE = {
+    "default_per_page": 15,  # Domyślna liczba rekordów na stronę we wszystkich tabelach
+}

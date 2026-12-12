@@ -1,0 +1,49 @@
+{% macro render_prev_page_button(pagination, endpoint, route_params=None) -%}
+{% if pagination %}
+    {% set base_params = route_params if route_params else {} %}
+    {% if pagination.has_prev %}
+        {% set prev_args = dict(base_params, page=pagination.prev_page) %}
+        <a href="{{ url_for(endpoint, **prev_args) }}" class="btn-secondary btn-sm table-pagination-btn">
+            &lt; Poprzednia
+        </a>
+    {% else %}
+        <span class="btn-disabled-nav table-pagination-btn" aria-disabled="true">&lt; Poprzednia</span>
+    {% endif %}
+{% endif %}
+{%- endmacro %}
+
+
+{% macro render_next_page_button(pagination, endpoint, route_params=None) -%}
+{% if pagination %}
+    {% set base_params = route_params if route_params else {} %}
+    {% if pagination.has_next %}
+        {% set next_args = dict(base_params, page=pagination.next_page) %}
+        <a href="{{ url_for(endpoint, **next_args) }}" class="btn-secondary btn-sm table-pagination-btn">
+            Następna &gt;
+        </a>
+    {% else %}
+        <span class="btn-disabled-nav table-pagination-btn" aria-disabled="true">Następna &gt;</span>
+    {% endif %}
+{% endif %}
+{%- endmacro %}
+
+
+{% macro render_table_pagination(pagination, endpoint, route_params=None, show_page_info=True) -%}
+{% if pagination %}
+    <nav class="table-pagination-nav" aria-label="Nawigacja stron tabeli">
+        <div>
+            {{ render_prev_page_button(pagination, endpoint, route_params) }}
+        </div>
+
+        {% if show_page_info %}
+            <span class="table-pagination-info">
+                Strona {{ pagination.page }} z {{ pagination.total_pages }}
+            </span>
+        {% endif %}
+
+        <div>
+            {{ render_next_page_button(pagination, endpoint, route_params) }}
+        </div>
+    </nav>
+{% endif %}
+{%- endmacro %}
