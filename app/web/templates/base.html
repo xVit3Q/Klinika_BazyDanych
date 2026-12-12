@@ -207,9 +207,9 @@
                         <span class="sidebar-label">Test sald</span>
                     </a>
 
-                    <a href="{{ url_for('patient.dashboard') }}"
-                       class="sidebar-link {% if is_admin_in_patient_view %}active{% endif %}"
-                       title="Podgląd panelu pacjenta">
+                    <a href="{{ url_for('admin.manage_patients') }}"
+                        class="sidebar-link {% if request.endpoint == 'admin.manage_patients' or is_admin_in_patient_view %}active{% endif %}"
+                        title="Podgląd panelu pacjenta">
                         <span class="sidebar-icon" aria-hidden="true">
                             <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
                                 <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>

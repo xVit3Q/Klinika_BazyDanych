@@ -1,0 +1,56 @@
+{% from "table_pagination.html" import render_table_pagination %}
+
+{% set search_q = patients_search_query | default('') %}
+{% set pagination_params = {
+    'q': search_q if search_q else None
+} %}
+
+{% if patients %}
+    <table class="data-table">
+        <thead>
+            <tr>
+                <th>Imię i nazwisko</th>
+                <th>Adres e-mail</th>
+                <th>Telefon</th>
+                <th>Saldo konta</th>
+                <th style="width: 145px;">Akcje</th>
+            </tr>
+        </thead>
+        <tbody>
+            {% for patient in patients %}
+                <tr>
+                    <td>
+                        <a href="{{ url_for('admin.preview_patient', patient_id=patient.patient_id) }}"
+                           class="therapist-link"
+                           title="Otwórz podgląd panelu pacjenta">
+                            {{ patient.user.full_name }}
+                        </a>
+                    </td>
+                    <td>{{ patient.user.email }}</td>
+                    <td>{{ patient.phone_number or 'Brak' }}</td>
+                    <td class="nowrap-cell"><strong>{{ '%.2f'|format(patient.balance) }} PLN</strong></td>
+                    <td class="nowrap-cell">
+                        <a href="{{ url_for('patient.profile', patient_id=patient.patient_id) }}"
+                           class="btn-secondary btn-sm btn-auto-width">
+                            Podgląd profilu
+                        </a>
+                    </td>
+                </tr>
+            {% endfor %}
+        </tbody>
+    </table>
+
+    {% if patients_pagination and patients_pagination.total_items > 0 %}
+        <div class="table-pagination-footer">
+            {{ render_table_pagination(patients_pagination, 'admin.manage_patients', pagination_params, show_page_info=True) }}
+        </div>
+    {% endif %}
+{% else %}
+    {% if search_q %}
+        <p class="text-muted">
+            Brak aktywnych pacjentów spełniających kryterium „<strong>{{ search_q }}</strong>”.
+        </p>
+    {% else %}
+        <p class="text-muted">Brak aktywnych pacjentów w bazie danych.</p>
+    {% endif %}
+{% endif %}

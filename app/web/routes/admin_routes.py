@@ -11,6 +11,7 @@ from flask import (
     redirect,
     render_template,
     request,
+    session,
     url_for,
 )
 from flask_login import login_required
@@ -70,9 +71,11 @@ from app.web.services.staff_service import (
     find_therapists_by_full_name,
     get_active_specializations,
     get_all_therapists,
+    get_patient_search_suggestions,
     get_staff_search_suggestions,
     get_therapist_by_id,
     reactivate_therapist,
+    search_active_patients,
     search_active_therapists,
 )
 from app.web.services.system_service import get_system_diagnostics
@@ -1193,3 +1196,98 @@ def balance_tester():
         patients=patients,
         therapists=therapists,
     )
+def _render_patients_ajax_payload(search_query: str, page: int) -> dict[str, object]:
+    """Renderuje fragmenty HTML tabeli pacjentów oraz przycisków paginacji dla zapytań AJAX."""
+    patients, patients_pagination = search_active_patients(
+        search_query=search_query,
+        page=page,
+    )
+
+    pagination_params = {
+        "q": search_query if search_query else None,
+    }
+
+    prev_html = ""
+    next_html = ""
+    if patients_pagination and patients_pagination.total_items > 0:
+        render_prev = get_template_attribute("table_pagination.html", "render_prev_page_button")
+        render_next = get_template_attribute("table_pagination.html", "render_next_page_button")
+        prev_html = str(render_prev(patients_pagination, "admin.manage_patients", pagination_params))
+        next_html = str(render_next(patients_pagination, "admin.manage_patients", pagination_params))
+
+    results_html = render_template(
+        "admin/patients_results.html",
+        patients=patients,
+        patients_pagination=patients_pagination,
+        patients_search_query=search_query,
+    )
+
+    return {
+        "prev_html": prev_html,
+        "next_html": next_html,
+        "results_html": results_html,
+        "page": patients_pagination.page if patients_pagination else 1,
+        "total_items": patients_pagination.total_items if patients_pagination else 0,
+    }
+
+
+@admin_bp.route("/patients")
+@login_required
+@role_required("admin")
+def manage_patients():
+    """Lista aktywnych pacjentów z wyszukiwarką i stronicowaniem do wyboru podglądu."""
+    patients_search_query = request.args.get("q", default="", type=str).strip()
+    patients_page = request.args.get("page", default=1, type=int)
+
+    patients, patients_pagination = search_active_patients(
+        search_query=patients_search_query,
+        page=patients_page,
+    )
+
+    return render_template(
+        "admin/patients_table.html",
+        patients=patients,
+        patients_pagination=patients_pagination,
+        patients_search_query=patients_search_query,
+    )
+
+
+@admin_bp.route("/patients/suggestions", methods=["GET"])
+@login_required
+@role_required("admin")
+def patients_suggestions():
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania w liście pacjentów."""
+    q = request.args.get("q", default="", type=str)
+    suggestions = get_patient_search_suggestions(raw_query=q, limit=3)
+    return jsonify({"suggestions": suggestions})
+
+
+@admin_bp.route("/patients/search", methods=["GET"])
+@login_required
+@role_required("admin")
+def patients_search():
+    """Dynamicznie zwraca przefiltrowaną tabelę pacjentów oraz paginację (AJAX)."""
+    q = request.args.get("q", default="", type=str).strip()
+    page = request.args.get("page", default=1, type=int)
+
+    payload = _render_patients_ajax_payload(search_query=q, page=page)
+    return jsonify(payload)
+
+
+@admin_bp.route("/patients/<int:patient_id>/preview")
+@login_required
+@role_required("admin")
+def preview_patient(patient_id: int):
+    """Ustawia wybranego pacjenta w sesji administratora i otwiera jego panel."""
+    patient = db.session.scalars(
+        db.select(Patient)
+        .where(Patient.patient_id == patient_id, Patient.is_active.is_(True))
+        .options(joinedload(Patient.user))
+    ).first()
+
+    if patient is None:
+        flash("Nie znaleziono aktywnego profilu wybranego pacjenta.", "warning")
+        return redirect(url_for("admin.manage_patients"))
+
+    session["admin_preview_patient_id"] = patient.patient_id
+    return redirect(url_for("patient.dashboard"))

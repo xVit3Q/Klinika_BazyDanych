@@ -56,8 +56,8 @@ PHONE_PATTERN = re.compile(r"^[+\d\s\-()]{7,20}$")
 def _resolve_patient_for_view() -> Patient | None:
     """
     Zwraca profil zalogowanego pacjenta.
-    W trybie podglądu administratora zwraca pierwszego aktywnego pacjenta z bazy,
-    dzięki czemu admin może podejrzeć działanie panelu i profilu bez przelogowywania.
+    W trybie podglądu administratora zwraca pacjenta wybranego na liście pacjentów
+    (zapisanego w sesji lub przekazanego w parametrze ?patient_id=).
     """
     if not current_user.is_authenticated:
         return None
@@ -66,12 +66,36 @@ def _resolve_patient_for_view() -> Patient | None:
         return current_user.patient
 
     if current_user.is_admin:
-        return db.session.scalars(
+        requested_id = request.args.get("patient_id", type=int)
+        if requested_id:
+            selected_patient = db.session.scalars(
+                db.select(Patient)
+                .where(Patient.patient_id == requested_id, Patient.is_active.is_(True))
+                .options(joinedload(Patient.user))
+            ).first()
+            if selected_patient is not None:
+                session["admin_preview_patient_id"] = selected_patient.patient_id
+                return selected_patient
+
+        session_patient_id = session.get("admin_preview_patient_id")
+        if session_patient_id:
+            session_patient = db.session.scalars(
+                db.select(Patient)
+                .where(Patient.patient_id == int(session_patient_id), Patient.is_active.is_(True))
+                .options(joinedload(Patient.user))
+            ).first()
+            if session_patient is not None:
+                return session_patient
+
+        fallback_patient = db.session.scalars(
             db.select(Patient)
             .where(Patient.is_active.is_(True))
             .options(joinedload(Patient.user))
             .order_by(Patient.patient_id.asc())
         ).first()
+        if fallback_patient is not None:
+            session["admin_preview_patient_id"] = fallback_patient.patient_id
+        return fallback_patient
 
     return None
 

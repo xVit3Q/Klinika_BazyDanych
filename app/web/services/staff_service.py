@@ -10,6 +10,7 @@ from app.web.services.pagination_service import PaginationResult, paginate_selec
 from app.clinic_settings import get_specialization_config
 from app.database import db
 from app.database.models import (
+    Patient,
     Reservation,
     Schedule,
     Specialization,
@@ -568,6 +569,147 @@ def get_staff_search_suggestions(
             lic_lower = license_num.lower()
             if lic_lower.startswith(active_lower) or active_lower in lic_lower:
                 _add_suggestion(_compose_value(license_num), "Nr licencji")
+            if len(suggestions) >= limit:
+                break
+
+    return suggestions[:limit]
+def _build_patients_search_filters(search_query: str) -> list[Any]:
+    """
+    Buduje warunki SQLAlchemy WHERE dla listy aktywnych pacjentów:
+    dopasowuje każdy wpisany wyraz po imieniu, nazwisku, adresie e-mail
+    lub numerze telefonu (również z pominięciem spacji i myślników).
+    """
+    clean_query = (search_query or "").strip()
+    if not clean_query:
+        return []
+
+    conditions: list[Any] = []
+    for raw_token in clean_query.split():
+        token_clauses: list[Any] = []
+        for escaped_term in _case_insensitive_like_variants(raw_token):
+            prefix_pattern = f"{escaped_term}%"
+            contains_pattern = f"%{escaped_term}%"
+            token_clauses.extend(
+                [
+                    func.lower(User.first_name).like(prefix_pattern, escape="\\"),
+                    func.lower(User.last_name).like(prefix_pattern, escape="\\"),
+                    func.lower(User.email).like(prefix_pattern, escape="\\"),
+                    func.lower(func.coalesce(Patient.phone_number, "")).like(
+                        contains_pattern, escape="\\"
+                    ),
+                ]
+            )
+
+        compact_digits = re.sub(r"[\s\-()]+", "", raw_token)
+        if compact_digits:
+            escaped_digits = _escape_like_pattern(compact_digits)
+            normalized_phone_col = func.replace(
+                func.replace(func.coalesce(Patient.phone_number, ""), " ", ""),
+                "-",
+                "",
+            )
+            token_clauses.append(
+                normalized_phone_col.like(f"%{escaped_digits}%", escape="\\")
+            )
+
+        conditions.append(or_(*token_clauses))
+
+    return conditions
+
+
+def search_active_patients(
+    search_query: str = "",
+    page: int = 1,
+    per_page: int | None = None,
+) -> tuple[list[Patient], PaginationResult]:
+    """Pobiera stronicowaną i przefiltrowaną listę aktywnych pacjentów."""
+    search_filters = _build_patients_search_filters(search_query)
+
+    base_stmt = (
+        db.select(Patient)
+        .join(User, Patient.user_id == User.user_id)
+        .where(
+            Patient.is_active.is_(True),
+            User.is_active.is_(True),
+            *search_filters,
+        )
+        .order_by(User.last_name.asc(), User.first_name.asc(), Patient.patient_id.asc())
+    )
+
+    pagination = paginate_select(
+        base_stmt=base_stmt,
+        page=page,
+        per_page=per_page,
+        loader_options=(joinedload(Patient.user),),
+        unique_results=False,
+    )
+
+    return list(pagination.items), pagination
+
+
+def get_patient_search_suggestions(
+    raw_query: str = "",
+    limit: int = 3,
+) -> list[dict[str, str]]:
+    """Zwraca maksymalnie 3 dynamiczne podpowiedzi wyszukiwania dla tabeli pacjentów."""
+    clean_query = (raw_query or "").strip()
+    suggestions: list[dict[str, str]] = []
+    seen_values: set[str] = set()
+
+    def _add_suggestion(value: str, category: str) -> None:
+        clean_val = value.strip()
+        if not clean_val:
+            return
+        key = clean_val.lower()
+        if key in seen_values or len(suggestions) >= limit:
+            return
+        seen_values.add(key)
+        suggestions.append({"value": clean_val, "category": category})
+
+    active_patient_rows = db.session.execute(
+        db.select(User.first_name, User.last_name, User.email, Patient.phone_number)
+        .join(Patient, Patient.user_id == User.user_id)
+        .where(Patient.is_active.is_(True), User.is_active.is_(True))
+        .order_by(User.last_name.asc(), User.first_name.asc())
+    ).all()
+
+    if not clean_query:
+        for first_name, last_name, _, _ in active_patient_rows[:limit]:
+            _add_suggestion(f"{first_name} {last_name}", "Pacjent")
+        return suggestions[:limit]
+
+    tokens = clean_query.split()
+    prefix_str = " ".join(tokens[:-1]).strip()
+    active_token = tokens[-1]
+    active_lower = active_token.lower()
+
+    def _compose_value(completed_token: str) -> str:
+        return f"{prefix_str} {completed_token}".strip() if prefix_str else completed_token
+
+    for first_name, last_name, _, _ in active_patient_rows:
+        full_name = f"{first_name} {last_name}"
+        if len(tokens) > 1 and all(_matches_word_prefix_ci(full_name, t.lower()) for t in tokens):
+            _add_suggestion(full_name, "Pacjent")
+        elif _matches_word_prefix_ci(full_name, active_lower):
+            _add_suggestion(_compose_value(full_name), "Pacjent")
+        if len(suggestions) >= limit:
+            break
+
+    if len(suggestions) < limit:
+        for _, _, email, _ in active_patient_rows:
+            if email and email.lower().startswith(active_lower):
+                _add_suggestion(_compose_value(email), "E-mail")
+            if len(suggestions) >= limit:
+                break
+
+    if len(suggestions) < limit:
+        for _, _, _, phone in active_patient_rows:
+            if not phone:
+                continue
+            compact_phone = re.sub(r"[\s\-()]+", "", phone)
+            compact_query = re.sub(r"[\s\-()]+", "", active_token)
+            if active_lower in phone.lower() or (compact_query and compact_query in compact_phone):
+                _add_suggestion(_compose_value(phone), "Telefon")
             if len(suggestions) >= limit:
                 break
 
