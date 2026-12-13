@@ -3,6 +3,9 @@
 venv/
 env/
 
+# Zmienne środowiskowe (lokalna konfiguracja)
+.env
+
 # Skompilowane pliki i pamięć podręczna Pythona
 __pycache__/
 *.py[cod]
