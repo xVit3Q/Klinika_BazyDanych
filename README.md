@@ -1,4 +1,4 @@
-# KlinikaMed — System Rezerwacji Wizyt
+# KlinikaMed - System Rezerwacji Wizyt
 
 
 
