@@ -105,12 +105,12 @@ Aplikacja uruchomi się pod adresem: `http://127.0.0.1:5000`
 ## Testy automatyczne
 Projekt zawiera zestaw 9 testów automatycznych End-to-End w katalogu `tests/`
 
-1. **Pobierz sterownik przeglądarki Chromium
+1. Pobierz sterownik przeglądarki Chromium
 ```bash
 playwright install chromium
 ```
 
-2. **Uruchom testy
+2. Uruchom testy
 ```bash
 # Tryb szybki (w tle):
 pytest -v
