@@ -447,7 +447,7 @@ def _render_patient_transactions_ajax_payload(
         next_html = str(render_next(tx_pagination, "patient.profile", pagination_params))
 
     results_html = render_template(
-        "patient/transaction_history_results.html",
+        "patient/patient_transaction_history_results.html",
         patient=patient,
         transactions=transactions,
         tx_pagination=tx_pagination,

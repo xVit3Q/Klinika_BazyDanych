@@ -189,8 +189,8 @@ def _active_blocking_filter(now: datetime):
             Reservation.status == "CONFIRMED",
             and_(
                 Reservation.status == "PENDING",
-                Reservation.hold_expires_at.is_not(None),
-                Reservation.hold_expires_at > now,
+                Reservation.reserved_until.is_not(None),
+                Reservation.reserved_until > now,
             ),
         ),
     )
