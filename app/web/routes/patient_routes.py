@@ -712,8 +712,8 @@ def payment_page(reservation_id: int):
 
     now = datetime.now()
     remaining_seconds = (
-        int((reservation.hold_expires_at - now).total_seconds())
-        if reservation.hold_expires_at and reservation.hold_expires_at > now
+        int((reservation.reserved_until - now).total_seconds())
+        if reservation.reserved_until and reservation.reserved_until > now
         else 0
     )
 
@@ -746,7 +746,7 @@ def payment_page(reservation_id: int):
         "reservation_id": reservation.reservation_id,
         "payment_id": initial_payment_id,
         "hold_expires_at_str": (
-            reservation.hold_expires_at.strftime("%H:%M") if reservation.hold_expires_at else "--:--"
+            reservation.reserved_until.strftime("%H:%M") if reservation.reserved_until else "--:--"
         ),
         "remaining_seconds": remaining_seconds,
         "weekday": weekday_name,
@@ -1041,8 +1041,8 @@ def profile():
         if readonly_resp is not None:
             return readonly_resp
 
-        raw_phone = request.form.get("phone_number", "").strip()
-        raw_birth_date = request.form.get("birth_date", "").strip()
+        raw_phone = request.form.get("phone", "").strip()
+        raw_birth_date = request.form.get("date_of_birth", "").strip()
 
         if raw_phone:
             if not PHONE_PATTERN.match(raw_phone):
@@ -1069,8 +1069,8 @@ def profile():
             parsed_birth_date = None
 
         try:
-            patient.phone_number = cleaned_phone
-            patient.birth_date = parsed_birth_date
+            patient.phone = cleaned_phone
+            patient.date_of_birth = parsed_birth_date
             db.session.commit()
             flash("Zapisano zmiany w danych profilu pacjenta.", "success")
             return redirect(url_for("patient.profile"))

@@ -167,7 +167,7 @@ def create_payment_verification_code(
     if reservation.status != "PENDING" or not reservation.is_active:
         return False, {"message": "Ta rezerwacja nie oczekuje już na płatność."}
 
-    if reservation.hold_expires_at is None or reservation.hold_expires_at <= now:
+    if reservation.reserved_until is None or reservation.reserved_until <= now:
         reservation.status = "CANCELLED"
         reservation.is_active = False
         reservation.cancelled_at = now
@@ -215,7 +215,7 @@ def create_payment_verification_code(
         "method": normalized_method,
         "code": generated_code,
         "code_length": code_length,
-        "hold_expires_at": reservation.hold_expires_at.strftime("%H:%M:%S"),
+        "reserved_until": reservation.reserved_until.strftime("%H:%M:%S"),
     }
 
 
@@ -287,7 +287,7 @@ def process_reservation_payment(
         reason = reservation.cancellation_reason or "Rezerwacja została anulowana."
         return False, {"expired": True, "message": reason}
 
-    if reservation.hold_expires_at is None or reservation.hold_expires_at <= now:
+    if reservation.reserved_until is None or reservation.reserved_until <= now:
         reservation.status = "CANCELLED"
         reservation.is_active = False
         reservation.cancelled_at = now
@@ -345,7 +345,7 @@ def process_reservation_payment(
         db.session.add(on_site_payment)
 
         reservation.status = "CONFIRMED"
-        reservation.hold_expires_at = None
+        reservation.reserved_until = None
 
         if therapist is not None and therapist.user_id:
             spec_name = reservation.therapist_specialization.specialization.name
@@ -435,7 +435,7 @@ def process_reservation_payment(
     payment.is_active = True
 
     reservation.status = "CONFIRMED"
-    reservation.hold_expires_at = None
+    reservation.reserved_until = None
 
     spec_name = reservation.therapist_specialization.specialization.name
     therapist_name = reservation.therapist_specialization.therapist.user.full_name
@@ -615,7 +615,7 @@ def refund_reservation_if_paid(
     now = datetime.now()
     reservation.status = "CANCELLED"
     reservation.is_active = False
-    reservation.hold_expires_at = None
+    reservation.reserved_until = None
     reservation.cancelled_at = now
     reservation.cancellation_reason = cancellation_reason
 

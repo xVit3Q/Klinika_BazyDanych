@@ -1,165 +1,433 @@
-/* ==========================================================================
-   STYLE PROFILI (PACJENT, TERAPEUTA, ADMIN), ZAPISÓW ORAZ PRZEKŁADANIA WIZYT
-   ========================================================================== */
+/* ============================================================================
+   PROFILE (PACJENT, TERAPEUTA, ADMIN), ZAPISY, KONTAKT I ZAKOŃCZONE WIZYTY
+   ============================================================================ */
 
 /* --- Siatka i kafelki danych profilowych --- */
 .profile-grid {
     display: grid;
     grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
     gap: 1rem;
-    margin-top: 0.75rem;
+    margin-bottom: 1.25rem;
 }
 
 .profile-field-box {
-    background: #f8fafc;
-    border: 1px solid #e2e8f0;
-    border-radius: 10px;
-    padding: 0.9rem 1.05rem;
-    display: flex;
-    flex-direction: column;
-    gap: 0.4rem;
+    background-color: #f9fafb;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 0.85rem 1rem;
+}
+
+.profile-field-full {
+    grid-column: 1 / -1;
 }
 
 .profile-field-label {
+    display: block;
     font-size: 0.82rem;
     font-weight: 600;
-    color: #64748b;
-    text-transform: uppercase;
-    letter-spacing: 0.02em;
+    color: var(--muted);
+    margin-bottom: 0.3rem;
 }
 
+.profile-field-readonly,
 .profile-field-value {
-    font-size: 1.05rem;
+    font-size: 1.02rem;
     font-weight: 600;
-    color: #0f172a;
+    color: var(--text);
+}
+
+.profile-field-value-sm {
+    font-size: 0.94rem;
 }
 
 .profile-field-readonly {
-    font-size: 1rem;
-    font-weight: 500;
-    color: #334155;
-    background: #eef2f6;
-    padding: 0.45rem 0.7rem;
-    border-radius: 6px;
-    border: 1px solid #cbd5e1;
+    color: var(--muted);
 }
 
 .profile-field-balance {
-    font-size: 1.35rem;
+    font-size: 1.25rem;
     font-weight: 700;
-    color: #0f766e;
-    background: #f0fdfa;
-    border: 1px solid #99f6e4;
-    padding: 0.45rem 0.75rem;
-    border-radius: 8px;
-    display: inline-block;
-    width: fit-content;
+    color: var(--primary);
 }
 
 .profile-actions-bar {
     display: flex;
+    gap: 0.65rem;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 0.75rem;
-    margin-top: 1.25rem;
-    padding-top: 1rem;
-    border-top: 1px solid #e2e8f0;
 }
 
-/* --- Pigułki specjalizacji w profilach --- */
+.therapist-profile-layout {
+    display: grid;
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    gap: 1rem;
+    margin-bottom: 1rem;
+}
+
+.therapist-profile-layout .spec-admin-box {
+    grid-column: 1 / -1;
+}
+
+.admin-roles-hint {
+    font-size: 0.85rem;
+    margin-left: 0.4rem;
+}
+
+/* --- Pigułki i lista specjalizacji --- */
 .spec-badges-list {
     display: flex;
     flex-wrap: wrap;
-    gap: 0.5rem;
+    gap: 0.45rem;
     margin-top: 0.25rem;
 }
 
 .spec-pill-tag {
-    display: inline-flex;
-    align-items: center;
-    padding: 0.35rem 0.8rem;
-    border-radius: 999px;
-    background: #eff6ff;
-    color: #1d4ed8;
+    display: inline-block;
+    background-color: #eef4fa;
     border: 1px solid #bfdbfe;
-    font-size: 0.88rem;
+    color: var(--primary);
+    padding: 0.22rem 0.6rem;
+    border-radius: 999px;
+    font-size: 0.84rem;
     font-weight: 600;
-}
-
-/* --- Tabela historii transakcji w profilach --- */
-.tx-amount-plus {
-    color: #15803d;
-    font-weight: 700;
-}
-
-.tx-amount-minus {
-    color: #b91c1c;
-    font-weight: 700;
-}
-
-.row-failed-tx {
-    background-color: #fef2f2;
-    opacity: 0.88;
-}
-
-/* --- Linki i przyciski akcji w tabelach wizyt --- */
-.therapist-link {
-    color: #1d4ed8;
-    font-weight: 600;
-    text-decoration: none;
-    border-bottom: 1px dashed #93c5fd;
-    transition: color 0.15s ease, border-color 0.15s ease;
-}
-
-.therapist-link:hover {
-    color: #1e3a8a;
-    border-bottom-color: #1e3a8a;
-}
-
-.action-buttons-nowrap {
-    display: inline-flex;
-    align-items: center;
-    gap: 0.45rem;
     white-space: nowrap;
 }
 
-.action-buttons-nowrap form {
+.spec-admin-box {
+    min-height: 175px;
+    padding: 1.25rem 1.35rem;
+}
+
+.spec-admin-form {
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    min-height: 145px;
+}
+
+.spec-box-footer {
+    display: flex;
+    justify-content: flex-end;
+    align-items: center;
+    gap: 0.6rem;
+    margin-top: 1.25rem;
+}
+
+.spec-box-footer .btn-inline {
+    width: auto;
+}
+
+.spec-checklist {
+    display: flex;
+    flex-direction: column;
+    gap: 0.55rem;
+    margin-top: 0.5rem;
+}
+
+.spec-checklist-row {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    padding: 0.65rem 0.9rem;
+    background: #ffffff;
+    border: 1px solid #d5e0ec;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+    user-select: none;
+}
+
+.spec-checklist-row:hover {
+    border-color: #143d66;
+    background: #f5f9fd;
+}
+
+.spec-checklist-info {
+    display: flex;
+    align-items: center;
+    gap: 0.5rem;
+    font-size: 0.95rem;
+}
+
+.spec-checkbox-wrapper {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+}
+
+.spec-native-checkbox {
+    position: absolute;
+    opacity: 0;
+    width: 22px;
+    height: 22px;
+    margin: 0;
+    cursor: pointer;
+}
+
+.spec-custom-box {
+    width: 22px;
+    height: 22px;
+    border: 2px solid #9ab0c7;
+    border-radius: 5px;
+    background: #ffffff;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    font-size: 0.95rem;
+    font-weight: 700;
+    color: #ffffff;
+    transition: background-color 0.15s ease, border-color 0.15s ease;
+}
+
+.spec-native-checkbox:checked + .spec-custom-box {
+    background: #143d66;
+    border-color: #143d66;
+}
+
+.spec-native-checkbox:checked + .spec-custom-box::after {
+    content: "✓";
+}
+
+.spec-native-checkbox:focus-visible + .spec-custom-box {
+    outline: 2px solid #1d5fa3;
+    outline-offset: 2px;
+}
+
+/* --- Panel zdjęcia profilowego terapeuty --- */
+.therapist-avatar-panel {
+    display: flex;
+    align-items: center;
+    gap: 1.4rem;
+    flex-wrap: wrap;
+    background: #f8fafc;
+    border: 1px solid #cbd5e1;
+    border-radius: 12px;
+    padding: 1.15rem 1.3rem;
+    margin-bottom: 1rem;
+}
+
+.therapist-avatar-preview-box {
+    width: 132px;
+    height: 132px;
+    flex-shrink: 0;
+    border-radius: 16px;
+    overflow: hidden;
+    border: 2px solid #cbd5e1;
+    background: #e2e8f0;
+    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
+}
+
+.therapist-avatar-preview-img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    object-position: center 20%;
+    display: block;
+}
+
+.therapist-avatar-placeholder {
+    width: 100%;
+    height: 100%;
+    background-color: var(--primary);
+    color: #ffffff;
+    font-weight: 700;
+    font-size: 2.15rem;
+    letter-spacing: 0.03em;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    user-select: none;
+}
+
+.therapist-avatar-empty-note {
+    font-size: 0.9rem;
+    margin: 0;
+}
+
+.therapist-avatar-controls {
+    display: flex;
+    flex-direction: column;
+    gap: 0.7rem;
+    align-items: flex-start;
+}
+
+.therapist-avatar-actions {
+    display: flex;
+    align-items: center;
+    gap: 0.75rem;
+    flex-wrap: wrap;
+}
+
+.therapist-avatar-actions form {
     margin: 0;
     display: inline-flex;
 }
 
-.empty-visits-box {
-    text-align: center;
-    padding: 2rem 1rem;
-    background: #f8fafc;
-    border: 1px dashed #cbd5e1;
-    border-radius: 10px;
+.therapist-avatar-actions .btn-inline {
+    width: auto !important;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    padding: 0.62rem 1.25rem;
+    font-size: 0.95rem;
+    line-height: 1.2;
 }
 
-.empty-visits-text {
-    color: #64748b;
-    font-size: 1rem;
-    margin-bottom: 0.9rem;
+/* --- Dane kontaktowe specjalistów i kopiowanie --- */
+.home-therapist-contact {
+    margin-top: 0.75rem;
+    padding-top: 0.65rem;
+    border-top: 1px solid var(--border);
+    display: grid;
+    grid-template-columns: 1fr;
+    gap: 0.55rem;
+    width: 100%;
 }
 
-.pending-hold-card {
-    border-left: 4px solid #f59e0b;
-    background: #fffbeb;
+.contact-field-group {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-start;
+    min-width: 0;
+    max-width: 100%;
 }
 
-.hold-countdown-badge {
-    display: inline-block;
-    padding: 0.25rem 0.6rem;
-    border-radius: 6px;
-    background: #fef3c7;
-    color: #92400e;
-    border: 1px solid #fcd34d;
+.contact-field-label {
+    font-size: 0.76rem;
+    font-weight: 600;
+    letter-spacing: 0.02em;
+    color: var(--muted);
+    margin-bottom: 0.15rem;
+}
+
+.copy-contact-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    max-width: 100%;
+    padding: 0.22rem 0.5rem;
+    margin-left: -0.5rem;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 8px;
+    font-family: inherit;
+    font-size: 0.95rem;
     font-weight: 700;
-    font-variant-numeric: tabular-nums;
+    line-height: 1.3;
+    color: var(--primary);
+    cursor: pointer;
+    text-align: left;
+    white-space: nowrap;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.copy-contact-btn:hover {
+    background: rgba(23, 74, 120, 0.07);
+    border-color: rgba(23, 74, 120, 0.18);
+}
+
+.copy-contact-btn svg {
+    flex-shrink: 0;
+    color: var(--primary);
+}
+
+.copy-contact-text {
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.copy-contact-btn .copy-feedback,
+.profile-copy-btn .copy-feedback {
+    display: none;
+    flex-shrink: 0;
+    margin-left: 0.3rem;
+    padding: 0.1rem 0.45rem;
+    border-radius: 999px;
+    font-size: 0.74rem;
+    font-weight: 600;
+    background: var(--success-bg);
+    color: var(--success-text);
+}
+
+.copy-contact-btn.is-copied .copy-feedback,
+.profile-copy-btn.is-copied .copy-feedback {
+    display: inline-block;
+}
+
+.contact-empty-value {
+    font-size: 0.95rem;
+    font-weight: 700;
+    line-height: 1.3;
+    color: var(--muted);
+    padding: 0.22rem 0;
+    white-space: nowrap;
+}
+
+.profile-copy-btn {
+    display: inline-flex;
+    align-items: center;
+    gap: 0.45rem;
+    padding: 0.2rem 0.45rem;
+    margin-left: -0.45rem;
+    background: transparent;
+    border: 1px solid transparent;
+    border-radius: 7px;
+    font-family: inherit;
+    font-size: inherit;
+    font-weight: inherit;
+    color: inherit;
+    cursor: pointer;
+    text-align: left;
+    overflow-wrap: break-word;
+    transition: background-color 0.16s ease, border-color 0.16s ease;
+}
+
+.profile-copy-btn:hover {
+    background: rgba(23, 74, 120, 0.07);
+    border-color: rgba(23, 74, 120, 0.18);
 }
 
 /* --- Kafelki zapisów na wizytę (wybór specjalizacji i terapeuty) --- */
-.spec-cards-grid,
+.spec-cards-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+    gap: 0.85rem;
+}
+
+.spec-select-card {
+    display: block;
+    padding: 1rem;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background-color: #f9fafb;
+    text-decoration: none;
+    color: var(--text);
+    transition: border-color 0.15s ease, background-color 0.15s ease;
+}
+
+.spec-select-card:hover {
+    border-color: var(--primary);
+    background-color: #eef4fa;
+}
+
+.spec-select-active {
+    border: 2px solid var(--primary);
+    background-color: #eef4fa;
+}
+
+.spec-card-title {
+    font-weight: 700;
+    color: var(--primary);
+    font-size: 1.05rem;
+    margin-bottom: 0.35rem;
+}
+
+.spec-card-desc {
+    font-size: 0.85rem;
+    color: var(--muted);
+}
+
 .therapist-cards-grid {
     display: grid;
     grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
@@ -214,7 +482,7 @@
     margin-top: 0.25rem;
 }
 
-/* --- Dedykowana strona przekładania terminu wizyty --- */
+/* --- Strona przekładania terminu wizyty --- */
 .reschedule-current-box {
     display: flex;
     flex-wrap: wrap;
@@ -264,77 +532,203 @@
     gap: 0.65rem;
 }
 
-/* --- Sekcja zdjęcia profilowego terapeuty (panel terapeuty i administratora) --- */
-.therapist-avatar-panel {
+/* --- Wyszukiwarka z podpowiedziami i tabela zakończonych wizyt --- */
+.completed-visits-toolbar {
+    display: grid;
+    grid-template-columns: minmax(130px, auto) 1fr minmax(130px, auto);
+    align-items: center;
+    gap: 1rem;
+    margin-bottom: 1.25rem;
+}
+
+.completed-visits-toolbar-left {
+    justify-self: start;
+}
+
+.completed-visits-toolbar-right {
+    justify-self: end;
+}
+
+.completed-visits-search-form {
     display: flex;
     align-items: center;
-    gap: 1.4rem;
-    flex-wrap: wrap;
-    background: #f8fafc;
-    border: 1px solid #cbd5e1;
-    border-radius: 12px;
-    padding: 1.15rem 1.3rem;
-    margin-bottom: 1rem;
-}
-
-.therapist-avatar-preview-box {
-    width: 132px;
-    height: 132px;
-    flex-shrink: 0;
-    border-radius: 16px;
-    overflow: hidden;
-    border: 2px solid #cbd5e1;
-    background: #e2e8f0;
-    box-shadow: 0 2px 8px rgba(15, 23, 42, 0.08);
-}
-
-.therapist-avatar-preview-img {
+    gap: 0.6rem;
     width: 100%;
-    height: 100%;
-    object-fit: cover;
-    object-position: center 20%;
-    display: block;
+    max-width: 760px;
+    margin: 0 auto;
 }
 
-.therapist-avatar-placeholder {
+.search-autocomplete-wrapper {
+    position: relative;
+    flex: 1;
+    min-width: 0;
+}
+
+.completed-visits-search-form input.completed-visits-search-input {
+    margin-bottom: 0;
     width: 100%;
-    height: 100%;
-    background-color: #174a78;
-    color: #ffffff;
-    font-weight: 700;
-    font-size: 2.15rem;
-    letter-spacing: 0.03em;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    user-select: none;
+    height: 44px;
+    padding: 0.6rem 1rem;
+    font-size: 0.98rem;
 }
 
-.therapist-avatar-controls {
-    display: flex;
-    flex-direction: column;
-    gap: 0.7rem;
-    align-items: flex-start;
-}
-
-.therapist-avatar-actions {
-    display: flex;
-    align-items: center;
-    gap: 0.75rem;
-    flex-wrap: wrap;
-}
-
-.therapist-avatar-actions form {
-    margin: 0;
-    display: inline-flex;
-}a
-
-.therapist-avatar-actions .btn-inline {
-    width: auto !important;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    padding: 0.62rem 1.25rem;
+.completed-visits-search-form button.completed-visits-search-btn {
+    width: auto;
+    height: 44px;
+    padding: 0 1.2rem;
     font-size: 0.95rem;
-    line-height: 1.2;
+    white-space: nowrap;
+}
+
+.search-suggestions-dropdown {
+    position: absolute;
+    top: calc(100% + 4px);
+    left: 0;
+    right: 0;
+    z-index: 50;
+    background: #ffffff;
+    border: 1px solid #cbd5e1;
+    border-radius: 10px;
+    box-shadow: 0 10px 24px rgba(15, 23, 42, 0.12);
+    overflow: hidden;
+}
+
+.search-suggestions-dropdown button.search-suggestion-item {
+    width: 100%;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 0.75rem;
+    padding: 0.65rem 0.95rem;
+    margin: 0;
+    background: transparent;
+    border: none;
+    border-bottom: 1px solid #f1f5f9;
+    color: #0f172a;
+    font-size: 0.94rem;
+    font-weight: 400;
+    text-align: left;
+    cursor: pointer;
+    border-radius: 0;
+}
+
+.search-suggestions-dropdown button.search-suggestion-item:last-child {
+    border-bottom: none;
+}
+
+.search-suggestions-dropdown button.search-suggestion-item:hover,
+.search-suggestions-dropdown button.search-suggestion-item.is-active {
+    background: #f1f5f9;
+    color: #174a78;
+}
+
+.search-suggestion-category {
+    font-size: 0.78rem;
+    font-weight: 600;
+    color: #475569;
+    background: #e2e8f0;
+    padding: 0.16rem 0.55rem;
+    border-radius: 999px;
+    white-space: nowrap;
+}
+
+.completed-visits-table .col-date {
+    width: 245px;
+    white-space: nowrap;
+}
+
+.completed-visits-table .col-time {
+    width: 135px;
+    white-space: nowrap;
+}
+
+.completed-visits-table .col-patient,
+.completed-visits-table .col-spec {
+    width: 21%;
+}
+
+.completed-visits-table .col-amount {
+    width: 125px;
+    white-space: nowrap;
+}
+
+.completed-visits-table .col-status {
+    width: 215px;
+    white-space: nowrap;
+}
+
+.completed-visits-table .col-action {
+    width: 155px;
+    white-space: nowrap;
+}
+
+.completed-visits-table td.nowrap-cell,
+.tx-history-table td.nowrap-cell {
+    white-space: nowrap;
+}
+
+.completed-visits-table .badge-inline {
+    margin-bottom: 0;
+}
+
+.completed-visits-table .btn-auto-width {
+    width: auto;
+}
+
+/* --- Kolumny tabeli historii transakcji --- */
+.tx-history-table .col-tx-date {
+    width: 170px;
+    white-space: nowrap;
+}
+
+.tx-history-table .col-tx-type {
+    width: 215px;
+}
+
+.tx-history-table .col-tx-amount {
+    width: 145px;
+    white-space: nowrap;
+}
+
+.tx-history-table .col-tx-balance {
+    width: 145px;
+    white-space: nowrap;
+}
+
+@media (max-width: 960px) {
+    .therapist-profile-layout {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+@media (max-width: 900px) {
+    .completed-visits-toolbar {
+        grid-template-columns: 1fr;
+    }
+
+    .completed-visits-toolbar-left,
+    .completed-visits-toolbar-right {
+        justify-self: stretch;
+    }
+
+    .completed-visits-table .col-date,
+    .completed-visits-table .col-time,
+    .completed-visits-table .col-patient,
+    .completed-visits-table .col-spec,
+    .completed-visits-table .col-amount,
+    .completed-visits-table .col-status,
+    .completed-visits-table .col-action,
+    .tx-history-table .col-tx-date,
+    .tx-history-table .col-tx-type,
+    .tx-history-table .col-tx-amount,
+    .tx-history-table .col-tx-balance {
+        width: auto;
+        white-space: normal;
+    }
+}
+
+@media (max-width: 560px) {
+    .therapist-profile-layout {
+        grid-template-columns: 1fr;
+    }
 }

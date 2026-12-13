@@ -1,3 +1,6 @@
+/* ============================================================================
+   PRZYCISKI GŁÓWNE, DODATKOWE, TABELOWE I GRUPY AKCJI
+   ============================================================================ */
 .btn-primary {
     display: inline-block;
     width: 100%;
@@ -15,6 +18,11 @@
 
 .btn-primary:hover:not(:disabled) {
     background-color: var(--primary-hover);
+}
+
+.btn-primary:disabled {
+    opacity: 0.5;
+    cursor: not-allowed;
 }
 
 .btn-inline {
@@ -65,8 +73,8 @@
     background-color: var(--danger-btn-hover);
 }
 
-/* Małe przyciski w tabelach — identyczna wysokość i krój dla niebieskiego i czerwonego */
-.btn-sm {
+.btn-sm,
+.btn-danger.btn-sm {
     display: inline-flex;
     align-items: center;
     justify-content: center;
@@ -80,14 +88,7 @@
     text-decoration: none;
 }
 
-.action-buttons {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    flex-wrap: wrap;
-}
-
-/* Kontener gwarantujący ustawienie przycisków obok siebie w jednej linii (koło siebie) */
+.action-buttons,
 .action-buttons-nowrap {
     display: inline-flex;
     align-items: center;

@@ -178,10 +178,10 @@ def ensure_database_schema() -> None:
 
         if "patients" in existing_tables:
             patient_cols = {col["name"].lower() for col in inspector.get_columns("patients")}
-            if "phone_number" not in patient_cols:
-                conn.execute(text("ALTER TABLE `patients` ADD COLUMN `phone_number` VARCHAR(20) NULL"))
-            if "birth_date" not in patient_cols:
-                conn.execute(text("ALTER TABLE `patients` ADD COLUMN `birth_date` DATE NULL"))
+            if "phone" not in patient_cols:
+                conn.execute(text("ALTER TABLE `patients` ADD COLUMN `phone` VARCHAR(20) NULL"))
+            if "date_of_birth" not in patient_cols:
+                conn.execute(text("ALTER TABLE `patients` ADD COLUMN `date_of_birth` DATE NULL"))
 
     print("[OK] Zweryfikowano i utworzono strukturę tabel bazy danych.")
 
@@ -413,8 +413,8 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
             patient = Patient(
                 user_id=user.user_id,
                 balance=init_balance,
-                phone_number=phone,
-                birth_date=birth_date,
+                phone=phone,
+                date_of_birth=birth_date,
                 is_active=True,
                 created_at=now,
             )
@@ -680,7 +680,7 @@ def seed_sample_data(specializations: list[Specialization]) -> None:
             end_at=visit_end,
             status=effective_status,
             price_at_booking=visit_price,
-            hold_expires_at=(now + timedelta(minutes=15) if effective_status == "PENDING" else None),
+            reserved_until=(now + timedelta(minutes=15) if effective_status == "PENDING" else None),
             cancellation_reason=("Wizyta odwołana przez pacjenta (>24h przed terminem)." if is_cancelled else None),
             cancelled_at=(now if is_cancelled else None),
             is_active=(not is_cancelled),

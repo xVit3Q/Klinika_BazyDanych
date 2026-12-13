@@ -102,8 +102,8 @@ class Patient(db.Model):
     patient_id = db.Column(db.Integer, primary_key=True, autoincrement=True)
     user_id = db.Column(db.Integer, db.ForeignKey("users.user_id"), unique=True, nullable=False)
     balance = db.Column(db.Numeric(10, 2), nullable=False, default=Decimal("0.00"))
-    phone_number = db.Column(db.String(20), nullable=True)
-    birth_date = db.Column(db.Date, nullable=True)
+    phone = db.Column(db.String(20), nullable=True)
+    date_of_birth = db.Column(db.Date, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     is_active = db.Column(db.Boolean, nullable=False, default=True)
@@ -267,7 +267,7 @@ class Reservation(db.Model):
     end_at = db.Column(db.DateTime, nullable=False, index=True)
     status = db.Column(db.String(30), nullable=False, default="PENDING", index=True)
     price_at_booking = db.Column(db.Numeric(10, 2), nullable=False)
-    hold_expires_at = db.Column(db.DateTime, nullable=True)
+    reserved_until = db.Column(db.DateTime, nullable=True)
     cancellation_reason = db.Column(db.String(255), nullable=True)
     cancelled_at = db.Column(db.DateTime, nullable=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
@@ -297,8 +297,8 @@ class Reservation(db.Model):
         return (
             self.is_active
             and self.status == "PENDING"
-            and self.hold_expires_at is not None
-            and self.hold_expires_at > datetime.now()
+            and self.reserved_until is not None
+            and self.reserved_until > datetime.now()
         )
 
 
@@ -318,6 +318,7 @@ class Payment(db.Model):
     verification_code = db.Column(db.String(10), nullable=True)
     is_code_used = db.Column(db.Boolean, nullable=False, default=False)
     status = db.Column(db.String(30), nullable=False, default="PENDING")
+    transaction_reference = db.Column(db.String(255), nullable=True, unique=True)
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
     updated_at = db.Column(db.DateTime, nullable=False, default=datetime.now, onupdate=datetime.now)
     paid_at = db.Column(db.DateTime, nullable=True)
@@ -374,6 +375,7 @@ class DayOff(db.Model):
     created_at = db.Column(db.DateTime, nullable=False, default=datetime.now)
 
     therapist = db.relationship("Therapist", backref=db.backref("days_off", lazy="dynamic"))
+
 
 class Notification(db.Model):
     """Powiadomienia o zmianach w wizytach, odwołaniach, zwrotach oraz wygasłych rezerwacjach."""

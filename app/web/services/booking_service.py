@@ -42,8 +42,8 @@ def _active_blocking_reservation_filter(now: datetime):
             Reservation.status == "CONFIRMED",
             and_(
                 Reservation.status == "PENDING",
-                Reservation.hold_expires_at.is_not(None),
-                Reservation.hold_expires_at > now,
+                Reservation.reserved_until.is_not(None),
+                Reservation.reserved_until > now,
             ),
         ),
     )
@@ -143,10 +143,10 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
         if (
             res.is_active
             and res.status == "PENDING"
-            and res.hold_expires_at is not None
-            and res.hold_expires_at > now
+            and res.reserved_until is not None
+            and res.reserved_until > now
         ):
-            remaining_sec = max(0, int((res.hold_expires_at - now).total_seconds()))
+            remaining_sec = max(0, int((res.reserved_until - now).total_seconds()))
             pending_holds.append(
                 {
                     "reservation_id": res.reservation_id,
@@ -157,7 +157,7 @@ def get_patient_dashboard_data(patient_id: int) -> dict[str, Any]:
                     "therapist_is_active": bool(therapist_obj.is_active),
                     "therapist_name": therapist_user.full_name,
                     "price_formatted": f"{price_dec:.2f} PLN",
-                    "expires_at_label": res.hold_expires_at.strftime("%H:%M:%S"),
+                    "expires_at_label": res.reserved_until.strftime("%H:%M:%S"),
                     "remaining_seconds": remaining_sec,
                 }
             )
@@ -654,7 +654,7 @@ def create_pending_reservation_hold(
             Reservation.end_at == slot_end,
             Reservation.status == "PENDING",
             Reservation.is_active.is_(True),
-            Reservation.hold_expires_at > now,
+            Reservation.reserved_until > now,
         )
     ).first()
 
@@ -713,7 +713,7 @@ def create_pending_reservation_hold(
         end_at=slot_end,
         status="PENDING",
         price_at_booking=link.price,
-        hold_expires_at=hold_expires_at,
+        reserved_until=hold_expires_at,
         is_active=True,
         created_at=now,
     )
@@ -744,7 +744,7 @@ def cancel_own_pending_reservation(patient_id: int, reservation_id: int) -> tupl
 
     reservation.status = "CANCELLED"
     reservation.is_active = False
-    reservation.hold_expires_at = None
+    reservation.reserved_until = None
     reservation.cancelled_at = now
     reservation.cancellation_reason = "Anulowano przez pacjenta przed dokonaniem płatności."
 

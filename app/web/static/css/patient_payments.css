@@ -1,45 +1,6 @@
 /* ============================================================================
-   PORTFEL, PŁATNOŚCI BLIK/KARTA, PROFILE ORAZ KAFELKI SPECJALIZACJI
+   PORTFEL PACJENTA, PŁATNOŚCI BLIK/KARTA, BLOKADY CZASOWE I SALDA TRANSAKCJI
    ============================================================================ */
-.spec-cards-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
-    gap: 0.85rem;
-}
-
-.spec-select-card {
-    display: block;
-    padding: 1rem;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    background-color: #f9fafb;
-    text-decoration: none;
-    color: var(--text);
-    transition: border-color 0.15s ease, background-color 0.15s ease;
-}
-
-.spec-select-card:hover {
-    border-color: var(--primary);
-    background-color: #eef4fa;
-}
-
-.spec-select-active {
-    border: 2px solid var(--primary);
-    background-color: #eef4fa;
-}
-
-.spec-card-title {
-    font-weight: 700;
-    color: var(--primary);
-    font-size: 1.05rem;
-    margin-bottom: 0.35rem;
-}
-
-.spec-card-desc {
-    font-size: 0.85rem;
-    color: var(--muted);
-}
-
 .payment-header-badges {
     display: flex;
     gap: 0.75rem;
@@ -106,6 +67,10 @@
 .tx-amount-minus {
     color: var(--danger-text);
     font-weight: 700;
+}
+
+.row-failed-tx {
+    background-color: #fef2f2;
 }
 
 .booking-summary-grid {
@@ -253,169 +218,4 @@
 .fail-icon-circle {
     background-color: var(--danger-bg);
     color: var(--danger-text);
-}
-
-.profile-grid {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
-    gap: 1rem;
-    margin-bottom: 1.25rem;
-}
-
-.profile-field-box {
-    background-color: #f9fafb;
-    border: 1px solid var(--border);
-    border-radius: 6px;
-    padding: 0.85rem 1rem;
-}
-
-.profile-field-label {
-    display: block;
-    font-size: 0.82rem;
-    font-weight: 600;
-    color: var(--muted);
-    margin-bottom: 0.3rem;
-}
-
-.profile-field-readonly,
-.profile-field-value {
-    font-size: 1.02rem;
-    font-weight: 600;
-    color: var(--text);
-}
-
-.profile-field-readonly {
-    color: var(--muted);
-}
-
-.profile-field-balance {
-    font-size: 1.25rem;
-    font-weight: 700;
-    color: var(--primary);
-}
-
-.profile-actions-bar {
-    display: flex;
-    gap: 0.65rem;
-    flex-wrap: wrap;
-}
-
-.spec-badges-list {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 0.45rem;
-    margin-top: 0.25rem;
-}
-
-.spec-pill-tag {
-    display: inline-block;
-    background-color: #eef4fa;
-    border: 1px solid #bfdbfe;
-    color: var(--primary);
-    padding: 0.22rem 0.6rem;
-    border-radius: 999px;
-    font-size: 0.84rem;
-    font-weight: 600;
-}
-
-.row-failed-tx {
-    background-color: #fef2f2;
-}
-
-/* Panel administratora — specjalizacje */
-.spec-admin-box {
-    min-height: 175px;
-    padding: 1.25rem 1.35rem;
-}
-
-.spec-admin-form {
-    display: flex;
-    flex-direction: column;
-    justify-content: space-between;
-    min-height: 145px;
-}
-
-.spec-box-footer {
-    display: flex;
-    justify-content: flex-end;
-    align-items: center;
-    gap: 0.6rem;
-    margin-top: 1.25rem;
-}
-
-.spec-checklist {
-    display: flex;
-    flex-direction: column;
-    gap: 0.55rem;
-    margin-top: 0.5rem;
-}
-
-.spec-checklist-row {
-    display: flex;
-    align-items: center;
-    justify-content: space-between;
-    padding: 0.65rem 0.9rem;
-    background: #ffffff;
-    border: 1px solid #d5e0ec;
-    border-radius: 8px;
-    cursor: pointer;
-    transition: border-color 0.15s ease, background-color 0.15s ease;
-    user-select: none;
-}
-
-.spec-checklist-row:hover {
-    border-color: #143d66;
-    background: #f5f9fd;
-}
-
-.spec-checklist-info {
-    display: flex;
-    align-items: center;
-    gap: 0.5rem;
-    font-size: 0.95rem;
-}
-
-.spec-checkbox-wrapper {
-    position: relative;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-}
-
-.spec-native-checkbox {
-    position: absolute;
-    opacity: 0;
-    width: 22px;
-    height: 22px;
-    margin: 0;
-    cursor: pointer;
-}
-
-.spec-custom-box {
-    width: 22px;
-    height: 22px;
-    border: 2px solid #9ab0c7;
-    border-radius: 5px;
-    background: #ffffff;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    font-size: 0.95rem;
-    font-weight: 700;
-    color: #ffffff;
-    transition: background-color 0.15s ease, border-color 0.15s ease;
-}
-
-.spec-native-checkbox:checked + .spec-custom-box {
-    background: #143d66;
-    border-color: #143d66;
-}
-
-.spec-native-checkbox:checked + .spec-custom-box::after {
-    content: "✓";
-}
-
-.spec-native-checkbox:focus-visible + .spec-custom-box {
-    outline: 2px solid #1d5fa3;
-    outline-offset: 2px;
 }

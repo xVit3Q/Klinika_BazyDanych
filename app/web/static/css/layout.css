@@ -1,5 +1,5 @@
 /* ============================================================================
-   GÓRNY PASEK NAWIGACJI
+   GÓRNY PASEK NAWIGACJI I DZWONECZEK POWIADOMIEŃ
    ============================================================================ */
 .navbar {
     position: sticky;
@@ -120,6 +120,45 @@
 
 .nav-wallet-pill:hover {
     background-color: rgba(255, 255, 255, 0.24);
+}
+
+.nav-bell-btn {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    flex-shrink: 0;
+    width: 36px;
+    height: 36px;
+    border-radius: 999px;
+    background: rgba(255, 255, 255, 0.14);
+    color: #ffffff;
+    text-decoration: none;
+    transition: background-color 0.15s ease, transform 0.15s ease;
+    vertical-align: middle;
+}
+
+.nav-bell-btn:hover {
+    background: rgba(255, 255, 255, 0.25);
+    color: #ffffff;
+    transform: translateY(-1px);
+}
+
+.nav-bell-badge {
+    position: absolute;
+    top: -4px;
+    right: -5px;
+    min-width: 18px;
+    height: 18px;
+    padding: 0 5px;
+    border-radius: 999px;
+    background-color: #dc2626;
+    color: #ffffff;
+    font-size: 0.7rem;
+    font-weight: 700;
+    line-height: 18px;
+    text-align: center;
+    box-shadow: 0 0 0 2px #0f3d5e;
 }
 
 .nav-user-name {
@@ -331,5 +370,101 @@
         inset: var(--navbar-height) 0 0 0;
         background-color: rgba(15, 23, 42, 0.38);
         z-index: 950;
+    }
+}
+
+@media (max-width: 1150px) {
+    .navbar-inner {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 0.5rem;
+        padding-right: 0.85rem;
+    }
+
+    .navbar-center {
+        flex: 1;
+        text-align: left;
+        min-width: 0;
+    }
+
+    .brand {
+        font-size: 1.02rem;
+    }
+}
+
+@media (max-width: 860px) {
+    body.has-sidebar .app-content {
+        padding-left: 0;
+    }
+
+    .sidebar-toggle-slot {
+        width: 46px;
+    }
+
+    .nav-user-name {
+        display: none;
+    }
+
+    .brand {
+        font-size: 0.94rem;
+    }
+
+    .navbar-right {
+        gap: 0.4rem;
+    }
+
+    .nav-wallet-pill,
+    .nav-profile-btn,
+    .btn-nav-logout {
+        padding: 0.25rem 0.55rem;
+        font-size: 0.8rem;
+    }
+
+    .app-sidebar {
+        width: var(--sidebar-expanded);
+        transform: translateX(-100%);
+        transition: transform 0.22s ease;
+    }
+
+    .app-sidebar.is-pinned {
+        transform: translateX(0);
+    }
+
+    .app-sidebar .sidebar-header-label,
+    .app-sidebar .sidebar-label {
+        opacity: 1;
+        transform: none;
+    }
+
+    .sidebar-backdrop.is-visible {
+        display: block;
+        position: fixed;
+        inset: var(--navbar-height) 0 0 0;
+        background-color: rgba(15, 23, 42, 0.38);
+        z-index: 950;
+    }
+}
+
+@media (max-width: 620px) {
+    .navbar {
+        height: auto;
+        min-height: var(--navbar-height);
+    }
+
+    .navbar-inner {
+        flex-wrap: wrap;
+        padding: 0.35rem 0.75rem 0.5rem 0;
+        row-gap: 0.35rem;
+    }
+
+    .navbar-center {
+        flex: 1 1 calc(100% - 56px);
+    }
+
+    .navbar-right {
+        flex: 1 1 100%;
+        justify-content: flex-end;
+        padding-left: 0.75rem;
     }
 }

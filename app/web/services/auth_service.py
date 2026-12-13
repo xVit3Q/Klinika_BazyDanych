@@ -47,8 +47,8 @@ def register_patient(
         patient = Patient(
             user_id=user.user_id,
             balance=initial_bonus,
-            birth_date=birth_date,
-            phone_number=cleaned_phone,
+            date_of_birth=birth_date,
+            phone=cleaned_phone,
             is_active=True,
             created_at=now,
         )

@@ -68,7 +68,7 @@ POLISH_WEEKDAYS = [
 def release_expired_pending_reservations(commit: bool = True) -> int:
     """
     Automatycznie zwalnia wszystkie niepotwierdzone rezerwacje PENDING,
-    których 15-minutowy limit czasu (hold_expires_at) już minął,
+    których 15-minutowy limit czasu (reserved_until) już minął,
     wywołując procedurę składowaną `expire_unpaid_reservations()` w bazie danych.
     """
     now = datetime.now()
@@ -77,8 +77,8 @@ def release_expired_pending_reservations(commit: bool = True) -> int:
             db.select(db.func.count(Reservation.reservation_id)).where(
                 Reservation.is_active.is_(True),
                 Reservation.status == "PENDING",
-                Reservation.hold_expires_at.is_not(None),
-                Reservation.hold_expires_at <= now,
+                Reservation.reserved_until.is_not(None),
+                Reservation.reserved_until <= now,
             )
         )
         or 0
@@ -109,8 +109,8 @@ def _blocking_reservation_sql_filter(now: datetime):
             Reservation.status == "CONFIRMED",
             and_(
                 Reservation.status == "PENDING",
-                Reservation.hold_expires_at.is_not(None),
-                Reservation.hold_expires_at > now,
+                Reservation.reserved_until.is_not(None),
+                Reservation.reserved_until > now,
             ),
         ),
     )
@@ -214,7 +214,7 @@ def save_therapist_schedule_for_days(
             if r.is_active
             and (
                 r.status == "CONFIRMED"
-                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+                or (r.status == "PENDING" and r.reserved_until and r.reserved_until > now)
             )
         ]
 
@@ -318,7 +318,7 @@ def clear_therapist_schedule_for_days(
             r.is_active
             and (
                 r.status == "CONFIRMED"
-                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+                or (r.status == "PENDING" and r.reserved_until and r.reserved_until > now)
             )
             for sched in existing_schedules
             for r in sched.reservations
@@ -560,7 +560,7 @@ def calculate_available_slots(
             if r.is_active
             and (
                 r.status == "CONFIRMED"
-                or (r.status == "PENDING" and r.hold_expires_at and r.hold_expires_at > now)
+                or (r.status == "PENDING" and r.reserved_until and r.reserved_until > now)
             )
         ],
         key=lambda r: r.start_at,

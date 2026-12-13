@@ -30,6 +30,7 @@
     --border: #d1d5db;
     --success-bg: #dcfce7;
     --success-text: #166534;
+    --danger: #dc2626;
     --danger-bg: #fee2e2;
     --danger-text: #991b1b;
     --danger-btn: #dc2626;
@@ -41,8 +42,8 @@
     --sidebar-expanded: 250px;
 }
 
-@media (max-width: 900px) {
+@media (max-width: 1150px) {
     :root {
-        --page-content-width: 95%;
+        --page-content-width: 96%;
     }
 }

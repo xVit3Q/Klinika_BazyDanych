@@ -33,8 +33,8 @@ def create_sql_views_and_procedures() -> None:
             SET status = 'EXPIRED',
                 is_active = 0
             WHERE status = 'PENDING'
-              AND hold_expires_at IS NOT NULL
-              AND hold_expires_at < NOW()
+              AND reserved_until IS NOT NULL
+              AND reserved_until < NOW()
               AND is_active = 1;
 
             UPDATE payments p

@@ -70,18 +70,18 @@
                 <label for="phoneInput" class="profile-field-label">Numer telefonu</label>
 
                 <div id="phoneViewText" class="profile-field-value">
-                    {{ patient.phone_number if patient.phone_number else 'Nie podano' }}
+                    {{ patient.phone if patient.phone else 'Nie podano' }}
                 </div>
 
                 {% if not current_user.is_admin %}
                     <input type="text"
                            id="phoneInput"
-                           name="phone_number"
+                           name="phone"
                            class="form-control"
                            maxlength="20"
                            placeholder="np. +48 500 600 700"
-                           value="{{ patient.phone_number or '' }}"
-                           data-original="{{ patient.phone_number or '' }}"
+                           value="{{ patient.phone or '' }}"
+                           data-original="{{ patient.phone or '' }}"
                            hidden>
                 {% endif %}
             </div>
@@ -91,16 +91,16 @@
                 <label for="birthDateInput" class="profile-field-label">Data urodzenia</label>
 
                 <div id="birthDateViewText" class="profile-field-value">
-                    {{ patient.birth_date.strftime('%d.%m.%Y') if patient.birth_date else 'Nie podano' }}
+                    {{ patient.date_of_birth.strftime('%d.%m.%Y') if patient.date_of_birth else 'Nie podano' }}
                 </div>
 
                 {% if not current_user.is_admin %}
                     <input type="date"
                            id="birthDateInput"
-                           name="birth_date"
+                           name="date_of_birth"
                            class="form-control"
-                           value="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
-                           data-original="{{ patient.birth_date.isoformat() if patient.birth_date else '' }}"
+                           value="{{ patient.date_of_birth.isoformat() if patient.date_of_birth else '' }}"
+                           data-original="{{ patient.date_of_birth.isoformat() if patient.date_of_birth else '' }}"
                            hidden>
                 {% endif %}
             </div>

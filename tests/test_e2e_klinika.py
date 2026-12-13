@@ -284,13 +284,13 @@ def test_patient_profile_phone_validation_and_update(page: Page, base_url: str) 
     _login(page, base_url, "pacjent7@example.com", "Pacjent123!")
 
     page.goto(f"{base_url}/patient/profile?edit=1")
-    phone_input = page.locator("input[name='phone_number']")
+    phone_input = page.locator("input[name='phone_number'], input[name='phone']").first
     phone_input.fill("niepoprawny-telefon")
     page.locator("button:has-text('Zapisz zmiany')").click()
 
     expect(page.locator("body")).to_contain_text("Nieprawidłowy format numeru telefonu")
 
-    phone_input = page.locator("input[name='phone_number']")
+    phone_input = page.locator("input[name='phone_number'], input[name='phone']").first
     phone_input.fill("+48 501 777 888")
     page.locator("button:has-text('Zapisz zmiany')").click()
 

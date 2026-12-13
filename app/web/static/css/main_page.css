@@ -262,7 +262,7 @@ html {
     background-color: var(--card-bg);
     border: 1px solid var(--border);
     border-radius: 14px;
-    padding: 1rem 1.4rem;
+    padding: 1.15rem 1.4rem;
     box-shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
     display: flex;
     align-items: center;
@@ -304,7 +304,7 @@ html {
 .home-license-tag {
     font-size: 0.92rem;
     color: var(--muted);
-    margin-bottom: 0.35rem;
+    margin-bottom: 0.2rem;
 }
 
 .home-carousel-arrow {
@@ -367,6 +367,13 @@ html {
     text-decoration: underline;
 }
 
+@media (max-width: 1180px) {
+    .home-therapist-card {
+        flex: 0 0 100%;
+        min-width: 100%;
+    }
+}
+
 @media (max-width: 920px) {
     .home-hero,
     .home-steps-grid,
@@ -384,23 +391,17 @@ html {
     }
 }
 
-@media (max-width: 768px) {
+@media (max-width: 600px) {
     .home-therapist-card {
-        flex: 0 0 100%;
-        min-width: 100%;
-    }
-}
-
-@media (max-width: 520px) {
-    .home-therapist-card {
-        min-height: 168px;
-        gap: 1rem;
-        padding: 0.9rem 1rem;
+        flex-direction: column;
+        align-items: flex-start;
+        gap: 0.9rem;
+        padding: 1rem;
     }
 
     .home-avatar-circle {
-        width: 132px;
-        height: 132px;
-        font-size: 1.85rem;
+        width: 112px;
+        height: 112px;
+        font-size: 1.65rem;
     }
 }

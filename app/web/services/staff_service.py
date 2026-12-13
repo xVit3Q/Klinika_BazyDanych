@@ -316,7 +316,7 @@ def deactivate_therapist(therapist_id: int) -> tuple[bool, str]:
         if res.status == "PENDING":
             res.status = "CANCELLED"
             res.is_active = False
-            res.hold_expires_at = None
+            res.reserved_until = None
             res.cancelled_at = now
             res.cancellation_reason = (
                 f"Terapeuta {therapist.user.full_name} zakończył współpracę z kliniką."
@@ -366,6 +366,7 @@ def deactivate_therapist(therapist_id: int) -> tuple[bool, str]:
 
     db.session.commit()
     return True, f"Dezaktywowano terapeutę {therapist.user.full_name} (można go przywrócić przy ponownym dodawaniu)."
+
 
 def _escape_like_pattern(value: str) -> str:
     return value.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
@@ -573,6 +574,8 @@ def get_staff_search_suggestions(
                 break
 
     return suggestions[:limit]
+
+
 def _build_patients_search_filters(search_query: str) -> list[Any]:
     """
     Buduje warunki SQLAlchemy WHERE dla listy aktywnych pacjentów:
@@ -594,7 +597,7 @@ def _build_patients_search_filters(search_query: str) -> list[Any]:
                     func.lower(User.first_name).like(prefix_pattern, escape="\\"),
                     func.lower(User.last_name).like(prefix_pattern, escape="\\"),
                     func.lower(User.email).like(prefix_pattern, escape="\\"),
-                    func.lower(func.coalesce(Patient.phone_number, "")).like(
+                    func.lower(func.coalesce(Patient.phone, "")).like(
                         contains_pattern, escape="\\"
                     ),
                 ]
@@ -604,7 +607,7 @@ def _build_patients_search_filters(search_query: str) -> list[Any]:
         if compact_digits:
             escaped_digits = _escape_like_pattern(compact_digits)
             normalized_phone_col = func.replace(
-                func.replace(func.coalesce(Patient.phone_number, ""), " ", ""),
+                func.replace(func.coalesce(Patient.phone, ""), " ", ""),
                 "-",
                 "",
             )
@@ -667,7 +670,7 @@ def get_patient_search_suggestions(
         suggestions.append({"value": clean_val, "category": category})
 
     active_patient_rows = db.session.execute(
-        db.select(User.first_name, User.last_name, User.email, Patient.phone_number)
+        db.select(User.first_name, User.last_name, User.email, Patient.phone)
         .join(Patient, Patient.user_id == User.user_id)
         .where(Patient.is_active.is_(True), User.is_active.is_(True))
         .order_by(User.last_name.asc(), User.first_name.asc())

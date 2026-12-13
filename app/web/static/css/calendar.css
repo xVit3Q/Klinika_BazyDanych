@@ -113,13 +113,18 @@
 
 .btn-disabled-nav,
 .calendar-nav-bar button:disabled {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     padding: 0.35rem 0.65rem;
     font-size: 0.85rem;
+    line-height: 1.25;
     border-radius: 4px;
     font-weight: 600;
     background-color: #f3f4f6;
     color: #9ca3af;
     border: 1px solid #e5e7eb;
+    white-space: nowrap;
     cursor: not-allowed;
 }
 
@@ -440,4 +445,75 @@
 .slot-select-btn.is-selected {
     background-color: var(--primary);
     color: #ffffff;
+}
+
+@media (max-width: 960px) {
+    .calendar-grid,
+    .patient-calendar-grid {
+        gap: 4px;
+    }
+
+    .calendar-cell,
+    .patient-calendar-grid .calendar-cell {
+        min-width: 0;
+        min-height: 84px;
+        padding: 0.4rem 0.25rem;
+    }
+
+    .patient-calendar-grid .cal-day-num {
+        font-size: 1rem;
+    }
+
+    .patient-calendar-grid .cal-day-label {
+        font-size: 0.72rem;
+    }
+}
+
+.calendar-cell {
+    min-width: 0;
+    overflow: hidden;
+}
+
+.cal-day-label,
+.cal-day-shifts {
+    max-width: 100%;
+    overflow-wrap: break-word;
+    word-wrap: break-word;
+    hyphens: auto;
+}
+
+@media (max-width: 1120px) {
+    .calendar-grid,
+    .patient-calendar-grid {
+        gap: 4px;
+    }
+
+    .calendar-cell,
+    .patient-calendar-grid .calendar-cell {
+        min-height: 88px;
+        padding: 0.45rem 0.3rem;
+    }
+
+    .patient-calendar-grid .cal-day-num {
+        font-size: 1.02rem;
+    }
+
+    .patient-calendar-grid .cal-day-label {
+        font-size: 0.73rem;
+        line-height: 1.22;
+    }
+}
+
+@media (max-width: 640px) {
+    .calendar-nav-bar {
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 0.5rem;
+    }
+
+    .calendar-month-title {
+        flex: 1 1 100%;
+        order: -1;
+        font-size: 1.05rem;
+    }
 }

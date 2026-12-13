@@ -27,7 +27,7 @@
                         </a>
                     </td>
                     <td>{{ patient.user.email }}</td>
-                    <td>{{ patient.phone_number or 'Brak' }}</td>
+                    <td>{{ patient.phone or 'Brak' }}</td>
                     <td class="nowrap-cell"><strong>{{ '%.2f'|format(patient.balance) }} PLN</strong></td>
                     <td class="nowrap-cell">
                         <a href="{{ url_for('patient.profile', patient_id=patient.patient_id) }}"

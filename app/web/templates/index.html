@@ -216,7 +216,7 @@
                                 </div>
 
                                 <div class="home-therapist-contact">
-                                    {# LEWA STRONA: E-MAIL #}
+                                    {# E-MAIL #}
                                     <div class="contact-field-group">
                                         <span class="contact-field-label">E-mail</span>
                                         {% if therapist_email %}
@@ -236,7 +236,7 @@
                                         {% endif %}
                                     </div>
 
-                                    {# PRAWA STRONA: TELEFON #}
+                                    {# TELEFON #}
                                     <div class="contact-field-group">
                                         <span class="contact-field-label">Telefon</span>
                                         {% if therapist_phone %}
@@ -355,7 +355,7 @@ document.addEventListener("DOMContentLoaded", function () {
     let currentIndex = 0;
 
     function getVisibleCount() {
-        return window.innerWidth <= 768 ? 1 : 2;
+        return window.innerWidth <= 1180 ? 1 : 2;
     }
 
     function updateCarousel() {
