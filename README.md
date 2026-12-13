@@ -1,4 +1,4 @@
-# KlinikaMed — System Rezerwacji Wizyt
+# KlinikaMed - System Rezerwacji Wizyt
 
 
 
@@ -51,26 +51,14 @@ pip install -r requirements.txt
 
 3. **Konfiguracja połączenia i konta administratora (`.env`)**
 
+Skopiuj plik wzorcowy `.env.example` do nowego pliku o nazwie `.env` w głównym katalogu projektu:
 
+```bash
+# Windows (PowerShell / CMD):
+copy .env.example .env
 
-W głównym katalogu projektu utwórz plik o nazwie `.env` i wklej do niego poniższą konfigurację. Dane logowania administratora ustawiasz w polach `ADMIN_LOGIN` oraz `ADMIN_PASSWORD`:
-
-
-
-```env
-
-FLASK_APP=run.py
-FLASK_DEBUG=1
-SECRET_KEY=twoj-tajny-klucz-sesji
-
-DB_HOST=127.0.0.1
-DB_PORT=3306
-DB_NAME=klinika_db
-DB_USER=root
-DB_PASSWORD=
-
-ADMIN_LOGIN=admin
-ADMIN_PASSWORD=1234
+# Linux / macOS:
+cp .env.example .env
 ```
 
 
@@ -105,12 +93,12 @@ Aplikacja uruchomi się pod adresem: `http://127.0.0.1:5000`
 ## Testy automatyczne
 Projekt zawiera zestaw 9 testów automatycznych End-to-End w katalogu `tests/`
 
-1. **Pobierz sterownik przeglądarki Chromium
+1. Pobierz sterownik przeglądarki Chromium
 ```bash
 playwright install chromium
 ```
 
-2. **Uruchom testy
+2. Uruchom testy
 ```bash
 # Tryb szybki (w tle):
 pytest -v
